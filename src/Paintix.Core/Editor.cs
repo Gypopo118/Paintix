@@ -245,6 +245,13 @@ namespace Paintix.Core
         /// <summary>Активная рамка: у «Курсора» — любого объекта, у фигур — только что нарисованной.</summary>
         Grip HitActive(Pt p)
         {
+            var g = HitActiveObject(p);
+            // Картинка, вылезшая за холст, не должна закрывать его ручки: иначе холст не вернуть обратно.
+            return g == Grip.Move && State.Overflows(Selected) && CanvasGripAt(p) != CanvasGrip.None ? Grip.None : g;
+        }
+
+        Grip HitActiveObject(Pt p)
+        {
             if (tool == Tool.Cursor) return HitSelected(p);
             if (!IsShapeTool(tool) || Selected == null) return Grip.None;
             var g = HitSelected(p);
@@ -259,9 +266,10 @@ namespace Paintix.Core
         /// <summary>Какие маркеры есть у рамки box. У текста боковые видны при любой высоте строки.</summary>
         public static bool ShowsGrip(DocObject o, Rc box, Grip g) => o is TextObject t ? TextGrip(t, g) : Rules.HasGrip(box, g);
 
-        public CanvasGrip HitCanvasGrip(Pt p)
+        public CanvasGrip HitCanvasGrip(Pt p) => HitActive(p) != Grip.None ? CanvasGrip.None : CanvasGripAt(p);
+
+        CanvasGrip CanvasGripAt(Pt p)
         {
-            if (HitActive(p) != Grip.None) return CanvasGrip.None;
             var v = new Pt(p.X * ViewScale, p.Y * ViewScale);
             foreach (var g in GripOrder)
             { var c = CanvasGripPoint(g); if (Math.Abs(c.X - v.X) <= 7 && Math.Abs(c.Y - v.Y) <= 7) return g; }

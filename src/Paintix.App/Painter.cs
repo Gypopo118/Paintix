@@ -163,8 +163,8 @@ namespace Paintix
         /// <summary>Картинка обводится по видимым пикселям; слишком сложная — просто рамкой.</summary>
         static Geometry Trace(Raster r)
         {
-            var lines = r.HasTransparency ? r.Outline(20000) : null;
-            if (lines == null) { var b = new RectangleGeometry(R(r.ContentBounds)); b.Freeze(); return b; }
+            bool solid = !r.HasTransparency; var lines = solid ? null : r.Outline(20000);
+            if (lines == null) { var b = new RectangleGeometry(R(solid ? new Rc(0, 0, r.Width, r.Height) : r.ContentBounds)); b.Freeze(); return b; }
             var g = new StreamGeometry();
             using (var c = g.Open()) foreach (var l in lines) { c.BeginFigure(new Point(l[0], l[1]), false, false); c.LineTo(new Point(l[2], l[3]), true, false); }
             g.Freeze(); return g;

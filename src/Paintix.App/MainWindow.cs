@@ -443,7 +443,7 @@ namespace Paintix
                 var same = docs.FirstOrDefault(x => string.Equals(x.Path, full, StringComparison.OrdinalIgnoreCase));
                 if (same != null) { ShowDoc(same); return true; }      // две вкладки одного файла затирали бы друг друга
                 var r = Files.Load(full, out var dpi);
-                AddDoc(new OpenDoc { Path = full, Dpi = dpi, FileSize = Bytes(new FileInfo(full).Length), Doc = new Document(new DocState { W = r.Width, H = r.Height, Background = r, Transparent = r.HasTransparency }) });
+                AddDoc(new OpenDoc { Path = full, Dpi = dpi, FileSize = Bytes(new FileInfo(full).Length), Doc = new Document(DocState.FromImage(r)) });
                 return true;
             }
             catch (Exception e) when (e is IOException || e is NotSupportedException || e is UnauthorizedAccessException || e is InvalidOperationException || e is FormatException || e is ArgumentException)

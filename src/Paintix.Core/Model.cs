@@ -221,9 +221,16 @@ namespace Paintix.Core
         public int H { get; init; } = 720;
         /// <summary>Под содержимым прозрачность, а не белый лист.</summary>
         public bool Transparent { get; init; }
-        /// <summary>Открытый файл. null — чистый лист.</summary>
+        /// <summary>Пиксели самого листа, если он уже не просто белый: остаются после обрезки овалом. null — чистый лист.</summary>
         public Raster Background { get; init; }
         public IReadOnlyList<DocObject> Objects { get; init; } = new DocObject[0];
+
+        /// <summary>Документ из открытого файла: холст по размеру картинки, а сама она — обычный объект, как после вставки.</summary>
+        public static DocState FromImage(Raster r) => new DocState
+        {
+            W = r.Width, H = r.Height, Transparent = r.HasTransparency,
+            Objects = new DocObject[] { new ImageObject { Pixels = r, Place = new Rc(0, 0, r.Width, r.Height) } }
+        };
 
         public Rc Canvas => new Rc(0, 0, W, H);
         public DocObject Find(int id) => Objects.FirstOrDefault(o => o.Id == id);
