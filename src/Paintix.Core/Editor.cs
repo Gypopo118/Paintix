@@ -28,6 +28,8 @@ namespace Paintix.Core
 
         public event Action Changed;
         public event Action ToolChanged;
+        /// <summary>Человек сам задал размер холста: ручкой или числом. Рост под картинку и обрезка сюда не входят.</summary>
+        public event Action CanvasSized;
         /// <summary>Открыть редактор текста: существующий объект или заготовка нового.</summary>
         public event Action<TextObject, bool> EditText;
 
@@ -430,7 +432,7 @@ namespace Paintix.Core
         {
             if (!Busy) return;
             if (moved || action == Act.Stroke) MouseMove(p, shift);
-            var a = action; var result = preview;
+            var a = action; var result = preview; var was = Committed;
             action = Act.None; preview = null;
             switch (a)
             {
@@ -451,7 +453,9 @@ namespace Paintix.Core
                 default: if (moved && result != null) Push(result); break;
             }
             active = Grip.None; stroke = null; Raise();
+            if (a == Act.Canvas) TellSized(was);
         }
+        void TellSized(DocState was) { if (State.W != was.W || State.H != was.H) CanvasSized?.Invoke(); }
 
         /// <summary>Прерывает незаконченное движение мышью.</summary>
         public bool Cancel()
@@ -774,7 +778,7 @@ namespace Paintix.Core
         {
             Cancel(); Lift();
             var sel = Selected;
-            if (sel == null) { Push(State.Scale(w, h)); return; }
+            if (sel == null) { var was = State; Push(State.Scale(w, h)); if (was.Objects.Count == 0) TellSized(was); return; }
             var o = Loose(sel); var b = o.Bounds; double k = w / b.W;
             DocObject n;
             if (o is ImageObject m)
@@ -787,7 +791,7 @@ namespace Paintix.Core
             ReplaceGrown(n.MoveTo(b.X, b.Y));
         }
 
-        public void SetCanvas(double w, double h, bool transparent) => Push((Committed with { Transparent = transparent }).ResizeCanvas(w, h));
+        public void SetCanvas(double w, double h, bool transparent) { var was = State; Push((Committed with { Transparent = transparent }).ResizeCanvas(w, h)); TellSized(was); }
         public void ToFront() { if (Selected != null) Push(State.ToFront(SelectedId)); }
         public void ToBack() { if (Selected != null) Push(State.ToBack(SelectedId)); }
 

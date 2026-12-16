@@ -47,7 +47,7 @@ namespace Paintix
             Width = 1240; Height = 820; MinWidth = 820; MinHeight = 520; FontFamily = new FontFamily("Segoe UI"); FontSize = 12.5;
             WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true; AllowDrop = true;
             SetResourceReference(BackgroundProperty, "Panel"); SetResourceReference(ForegroundProperty, "Ink");
-            Native.DarkTitle(this);
+            Native.DarkTitle(this); WindowMemory.Restore(this);
 
             var root = new DockPanel();
             Dock(root, TopRow(), System.Windows.Controls.Dock.Top); Dock(root, ToolBand(), System.Windows.Controls.Dock.Top);
@@ -59,6 +59,7 @@ namespace Paintix
             statusItem.IsChecked = Settings.Bool("status", true); status.Visibility = statusItem.IsChecked ? Visibility.Visible : Visibility.Collapsed;
 
             ed.Changed += Refresh; ed.ToolChanged += Refresh; work.ViewChanged += Refresh; work.PointerMoved += RefreshPointer;
+            ed.CanvasSized += () => { if (cur != null && cur.Blank) { Settings.Set("w", ed.State.W); Settings.Set("h", ed.State.H); Settings.Save(); } };
             work.MenuRequested += o => OpenMenu(o);
             PreviewKeyDown += OnKey; PreviewKeyUp += (s, e) => { if (e.Key == Key.System && altUsed) { altUsed = false; e.Handled = true; } };
             PreviewMouseDown += (s, e) => { if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) altUsed = true; };
@@ -385,7 +386,6 @@ namespace Paintix
         {
             var d = new PropertiesDialog(this, ed.State, cur.Path, cur.Dpi); if (d.ShowDialog() != true) return;
             if (d.W != ed.State.W || d.H != ed.State.H || d.Transparent != ed.State.Transparent) ed.SetCanvas(d.W, d.H, d.Transparent);
-            Settings.Set("w", ed.State.W); Settings.Set("h", ed.State.H); Settings.Save();
         }
         void Print() => new PrintDialogEx(this, painter.FlattenBitmap(ed.State with { Transparent = false }, ed.State.Canvas), cur.Dpi, DocName).ShowDialog();
 
@@ -441,7 +441,9 @@ namespace Paintix
 
         void NewDocument()
         {
-            var d = new OpenDoc { Doc = new Document(new DocState { W = Num.Clamp(Settings.Int("w", 1280), 1, Raster.MaxSide), H = Num.Clamp(Settings.Int("h", 720), 1, Raster.MaxSide) }) };
+            // Размер, который человек задал чистому листу в прошлый раз; если не задавал — почти до краёв окна.
+            int w = Settings.Int("w", 0), h = Settings.Int("h", 0); if (w <= 0 || h <= 0) { var fit = work.SheetSize(); w = (int)fit.X; h = (int)fit.Y; }
+            var d = new OpenDoc { Blank = true, View = new ViewState { Zoom = 1 }, Doc = new Document(new DocState { W = Math.Min(w, Raster.MaxSide), H = Math.Min(h, Raster.MaxSide) }) };
             for (int n = 2; docs.Any(x => x.Path == null && x.Untitled == d.Untitled); n++) d.Untitled = "Безымянный " + n;
             AddDoc(d);
         }
@@ -536,6 +538,7 @@ namespace Paintix
             work.CommitText();
             foreach (var d in docs.Where(x => x.Doc.IsDirty).ToList()) { ShowDoc(d); if (!AskSave()) { e.Cancel = true; return; } }
             lock (inbox) { if (inbox.Count > 0) e.Cancel = true; else closed = true; }   // пока отвечали, пришёл файл: окно остаётся с ним
+            if (!e.Cancel) { WindowMemory.Keep(this); Settings.Save(); }
         }
 
         // ================= клавиатура =================

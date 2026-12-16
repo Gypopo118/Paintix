@@ -181,6 +181,47 @@ namespace Paintix
         }
     }
 
+    /// <summary>Окно открывается там же и в том же виде, в каком его закрыли.</summary>
+    static class WindowMemory
+    {
+        [StructLayout(LayoutKind.Sequential)] struct Box { public int L, T, R, B; public Rc Rc => new Rc(L, T, R - L, B - T); }
+        [StructLayout(LayoutKind.Sequential)] struct Spot { public int Size, Flags, Show, MinX, MinY, MaxX, MaxY; public Box Normal; }
+        [StructLayout(LayoutKind.Sequential)] struct Monitor { public int Size; public Box All, Work; public int Flags; }
+        [DllImport("user32.dll")] static extern bool GetWindowPlacement(IntPtr w, ref Spot p);
+        [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr w, out Box b);
+        [DllImport("user32.dll")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint flags);
+        [DllImport("user32.dll")] static extern IntPtr MonitorFromRect(ref Box b, uint flags);
+        [DllImport("user32.dll")] static extern bool GetMonitorInfo(IntPtr m, ref Monitor i);
+
+        static IntPtr Handle(Window w) => new System.Windows.Interop.WindowInteropHelper(w).Handle;
+
+        public static void Keep(Window w)
+        {
+            var p = new Spot { Size = Marshal.SizeOf(typeof(Spot)) }; var h = Handle(w);
+            if (h == IntPtr.Zero || !GetWindowPlacement(h, ref p)) return;
+            // У окна на половине экрана обычное место другое, поэтому берём то, что видно на самом деле.
+            var b = p.Normal; if (w.WindowState == WindowState.Normal && GetWindowRect(h, out var now)) b = now;
+            bool max = w.WindowState == WindowState.Maximized || w.WindowState == WindowState.Minimized && (p.Flags & 2) != 0;
+            Settings.Set("winX", b.L); Settings.Set("winY", b.T); Settings.Set("winW", b.R - b.L); Settings.Set("winH", b.B - b.T); Settings.Set("winMax", max);
+        }
+
+        /// <summary>Вызывать до показа окна.</summary>
+        public static void Restore(Window w)
+        {
+            int x = Settings.Int("winX", 0), y = Settings.Int("winY", 0), cx = Settings.Int("winW", 0), cy = Settings.Int("winH", 0);
+            bool max = Settings.Bool("winMax", false); if (cx <= 0 || cy <= 0) return;
+            w.SourceInitialized += (s, e) =>
+            {
+                var b = new Box { L = x, T = y, R = x + cx, B = y + cy }; var i = new Monitor { Size = Marshal.SizeOf(typeof(Monitor)) };
+                var m = MonitorFromRect(ref b, 0);
+                var at = m != IntPtr.Zero && GetMonitorInfo(m, ref i) ? Placement.Window(b.Rc, i.Work.Rc, 400, 300) : null;
+                // Второй раз — на случай монитора с другим масштабом: после переезда Windows меняет размер окна сама.
+                if (at is Rc r) for (int n = 0; n < 2; n++) SetWindowPos(Handle(w), IntPtr.Zero, (int)r.X, (int)r.Y, (int)r.W, (int)r.H, 0x0014);
+                if (max) w.WindowState = WindowState.Maximized;
+            };
+        }
+    }
+
     static class Native
     {
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr w, int attr, ref int v, int size);

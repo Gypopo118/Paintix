@@ -17,7 +17,7 @@ namespace Paintix
     sealed class Workspace : Grid
     {
         public const double MinZoom = 0.1, MaxZoom = 8;
-        const double Gap = 36;
+        const double Gap = 20;
 
         readonly Editor ed; readonly Painter painter;
         readonly Page page; readonly Ghosts ghosts; readonly Overlay overlay; readonly Ruler top, left;
@@ -128,6 +128,9 @@ namespace Paintix
             double z = Math.Min(w / ed.State.W, h / ed.State.H) * dpi;
             SetZoom(Math.Min(z, onlyShrink ? 1 : MaxZoom));
         }
+
+        /// <summary>Размер листа, который при 100% заполнит рабочую область почти до краёв.</summary>
+        public Pt SheetSize() { dpi = VisualTreeHelper.GetDpi(this).DpiScaleX; return Placement.Sheet(view.ActualWidth * dpi, view.ActualHeight * dpi, Gap * dpi); }
 
         // ---- мышь ----
         bool Shift => (Keyboard.Modifiers & ModifierKeys.Shift) != 0;

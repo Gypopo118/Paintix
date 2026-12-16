@@ -16,6 +16,7 @@ namespace Paintix
         public string Path;                 // null — ещё не сохранялся
         public string Untitled = "Безымянный";
         public double Dpi = 96;
+        public bool Blank;                  // начат с чистого листа, а не из файла
         public string FileSize = "";
         public ViewState View;              // null — ещё не показывали
         public ImageSource Thumb; public DocState ThumbState;
