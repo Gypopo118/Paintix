@@ -19,9 +19,21 @@ namespace Paintix
 
         public static bool CanSaveAs(string path) => new[] { ".png", ".jpg", ".jpeg", ".jpe", ".jfif", ".bmp", ".dib" }.Contains(Path.GetExtension(path).ToLowerInvariant());
 
+        /// <summary>Почему файл не прочитался. WebP и HEIC читает Windows, и для них нужно её расширение.</summary>
+        public static string WhyUnreadable(string path, Exception e)
+        {
+            if (!(e is NotSupportedException || e is FormatException)) return e.Message;
+            string x = Path.GetExtension(path).ToLowerInvariant(), name = x == ".webp" ? "Расширения для изображений WebP" : x == ".heic" || x == ".heif" ? "Расширения для изображений HEIF" : null;
+            return name == null ? "Этот формат не поддерживается или файл повреждён."
+                : $"Файл повреждён, или в Windows нет бесплатного дополнения «{name}». Его можно установить из Microsoft Store.";
+        }
+
         public static Raster Load(string path, out double dpi)
         {
-            using (var s = new MemoryStream(File.ReadAllBytes(path))) return Load(s, out dpi);
+            using (var s = new MemoryStream(File.ReadAllBytes(path)))
+                try { return Load(s, out dpi); }
+                // Так Windows сообщает, например, об оборванном WebP.
+                catch (Exception e) when (e is COMException || e is OverflowException) { throw new NotSupportedException(e.Message, e); }
         }
 
         public static Raster Load(Stream s, out double dpi)

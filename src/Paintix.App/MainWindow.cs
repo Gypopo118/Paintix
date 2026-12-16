@@ -8,6 +8,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
@@ -22,6 +23,8 @@ namespace Paintix
         readonly List<OpenDoc> docs = new List<OpenDoc>(); readonly DocTabs tabs = new DocTabs(); OpenDoc cur;
         readonly DispatcherTimer thumbTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         bool refreshing;
+        readonly Queue<string[]> inbox = new Queue<string[]>(); bool closed;      // файлы от других запусков; под lock (inbox)
+        readonly DispatcherTimer inboxTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
 
         readonly Dictionary<Tool, ToggleButton> tools = new Dictionary<Tool, ToggleButton>();
         readonly List<(MenuItem item, Func<bool> enabled)> guarded = new List<(MenuItem, Func<bool>)>();
@@ -38,7 +41,7 @@ namespace Paintix
             { 0xFF55239A, 0xFF8E44E0, 0xFFD3B6F5 }, { 0xFFA61E66, 0xFFEC4899, 0xFFF9BBD9 },
         };
 
-        public MainWindow(string startFile)
+        public MainWindow(string[] startFiles)
         {
             ed = new Editor(painter); work = new Workspace(ed, painter);
             Width = 1240; Height = 820; MinWidth = 820; MinHeight = 520; FontFamily = new FontFamily("Segoe UI"); FontSize = 12.5;
@@ -61,9 +64,10 @@ namespace Paintix
             PreviewMouseDown += (s, e) => { if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) altUsed = true; };
             DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
             Drop += OnDropFiles; Closing += OnClosing;
-            Loaded += (s, e) => { if (startFile == null || !OpenFile(startFile)) NewDocument(); work.FocusView(); };
+            Loaded += (s, e) => { foreach (var f in startFiles) OpenFile(f); if (docs.Count == 0) NewDocument(); work.FocusView(); };
             tabs.Picked += d => { ShowDoc(d); work.FocusView(); }; tabs.CloseAsked += CloseDoc;
             tabs.Moved += (d, i) => { docs.Remove(d); docs.Insert(i, d); };
+            inboxTimer.Tick += (s, e) => TakeInbox();
             thumbTimer.Tick += (s, e) => { if (!ed.Busy) { thumbTimer.Stop(); RefreshThumb(); tabs.Sync(docs, cur); } };
         }
         bool altUsed; string sizeOwner;
@@ -87,7 +91,8 @@ namespace Paintix
         {
             var menu = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
             var file = Sub("_Файл", Item("Создать", "Ctrl+N", NewDocument), Item("Открыть...", "Ctrl+O", Open), Item("Сохранить", "Ctrl+S", () => Save()),
-                Item("Сохранить как...", "Ctrl+Shift+S", () => SaveAs()), new Separator(), Item("Печать...", "Ctrl+P", Print), Item("Свойства...", "", Properties), new Separator(), Item("Выход", "Alt+F4", Close));
+                Item("Сохранить как...", "Ctrl+Shift+S", () => SaveAs()), new Separator(), Item("Печать...", "Ctrl+P", Print), Item("Свойства...", "", Properties), new Separator(),
+                Item("Связать с картинками...", "", LinkPictures), Item("Убрать связь с картинками...", "", UnlinkPictures, () => ShellLink.Current() != null), Item("О программе...", "", About), new Separator(), Item("Выход", "Alt+F4", Close));
             var edit = Sub("_Правка", Item("Отменить", "Ctrl+Z", ed.Undo, () => ed.CanUndo), Item("Повторить", "Ctrl+Y", ed.Redo, () => ed.CanRedo), new Separator(),
                 Item("Вырезать", "Ctrl+X", Cut, () => ed.HasSelection), Item("Копировать", "Ctrl+C", Copy, () => ed.HasSelection), Item("Вставить", "Ctrl+V", Paste, ClipStore.CanPaste), Item("Удалить", "Delete", ed.Delete, () => ed.HasSelection),
                 new Separator(), Item("Выбрать всё", "Ctrl+A", ed.SelectAll));
@@ -384,6 +389,53 @@ namespace Paintix
         }
         void Print() => new PrintDialogEx(this, painter.FlattenBitmap(ed.State with { Transparent = false }, ed.State.Canvas), cur.Dpi, DocName).ShowDialog();
 
+        void About() => Dialogs.Info(this, "О программе", $"Paintix {App.Version}\n\nФайл программы: {App.ExePath}");
+
+        // ================= связь с картинками =================
+        static readonly string LinkTypes = string.Join(", ", FileLinks.Extensions.Select(x => x.TrimStart('.').ToUpperInvariant()));
+
+        void LinkPictures()
+        {
+            if (!Dialogs.Ask(this, "Связать с картинками", $"Paintix появится в меню «Открыть с помощью» для файлов {LinkTypes}.\n\nПрограмма по умолчанию при этом не изменится. Запись делается в настройках Windows текущего пользователя, убрать её можно командой «Убрать связь с картинками».\n\nБудет записан путь: {App.ExePath}\nЕсли потом переместите программу, выполните эту команду ещё раз.", "Связать")) return;
+            if (TryLink(() => ShellLink.Add(App.ExePath)))
+                Dialogs.Info(this, "Связь создана", "Чтобы картинки всегда открывались в Paintix: щёлкните по файлу правой кнопкой, «Открыть с помощью» → «Выбрать другое приложение» → Paintix → «Всегда». Это нужно сделать для каждого типа файлов отдельно.");
+        }
+        void UnlinkPictures()
+        {
+            if (Dialogs.Ask(this, "Убрать связь", "Paintix исчезнет из меню «Открыть с помощью». Если он был выбран программой по умолчанию, Windows предложит выбрать другую.", "Убрать")) TryLink(() => ShellLink.Remove());
+        }
+        bool TryLink(Action a)
+        {
+            try { a(); return true; }
+            catch (Exception e) when (e is UnauthorizedAccessException || e is System.Security.SecurityException || e is IOException) { Dialogs.Error(this, "Не удалось изменить настройки Windows", e.Message); return false; }
+        }
+
+        // ================= файлы от других запусков =================
+        /// <summary>Вызывается из фонового потока. false — окно уже закрывается.</summary>
+        public bool Receive(string[] files)
+        {
+            lock (inbox) { if (closed) return false; inbox.Enqueue(files); }
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (WindowState == WindowState.Minimized) SystemCommands.RestoreWindow(this);
+                (OwnedWindows.Cast<Window>().LastOrDefault(w => w.IsVisible) ?? this).Activate(); TakeInbox();   // открыт вопрос — фокус ему
+            }));
+            return true;
+        }
+
+        void TakeInbox()
+        {
+            // Посреди вопроса о сохранении или движения мыши менять вкладку нельзя, ждём.
+            while (IsLoaded && !ComponentDispatcher.IsThreadModal && !ed.Busy)
+            {
+                string[] files; lock (inbox) { if (inbox.Count == 0) { inboxTimer.Stop(); return; } files = inbox.Dequeue(); }
+                if (files.Length == 0 && (cur.Path != null || ed.IsDirty)) NewDocument();
+                foreach (var f in files) OpenFile(f);
+                work.FocusView();
+            }
+            inboxTimer.Start();
+        }
+
         // ================= файлы =================
         string DocName => cur?.Name ?? "Безымянный";
 
@@ -447,7 +499,7 @@ namespace Paintix
                 return true;
             }
             catch (Exception e) when (e is IOException || e is NotSupportedException || e is UnauthorizedAccessException || e is InvalidOperationException || e is FormatException || e is ArgumentException)
-            { Dialogs.Error(this, "Не удалось открыть файл", e is NotSupportedException || e is FormatException ? "Этот формат не поддерживается или файл повреждён." : e.Message); return false; }
+            { Dialogs.Error(this, "Не удалось открыть файл", Files.WhyUnreadable(file, e)); return false; }
         }
 
         bool Save() { work.CommitText(); return cur.Path != null && Files.CanSaveAs(cur.Path) ? Write(cur.Path) : SaveAs(); }
@@ -475,7 +527,7 @@ namespace Paintix
             work.CommitText(); int w = ed.State.W, h = ed.State.H;
             try { ed.PasteImage(Files.Load(f[0], out _)); }
             catch (Exception x) when (x is IOException || x is NotSupportedException || x is InvalidOperationException || x is FormatException || x is UnauthorizedAccessException)
-            { Dialogs.Error(this, "Не удалось вставить файл", x is InvalidOperationException ? x.Message : "Этот формат не поддерживается или файл повреждён."); return; }
+            { Dialogs.Error(this, "Не удалось вставить файл", Files.WhyUnreadable(f[0], x)); return; }
             if (ed.State.W != w || ed.State.H != h) work.ZoomToFit(true);
         }
 
@@ -483,6 +535,7 @@ namespace Paintix
         {
             work.CommitText();
             foreach (var d in docs.Where(x => x.Doc.IsDirty).ToList()) { ShowDoc(d); if (!AskSave()) { e.Cancel = true; return; } }
+            lock (inbox) { if (inbox.Count > 0) e.Cancel = true; else closed = true; }   // пока отвечали, пришёл файл: окно остаётся с ним
         }
 
         // ================= клавиатура =================

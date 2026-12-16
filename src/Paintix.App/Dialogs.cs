@@ -64,6 +64,9 @@ namespace Paintix
                 for (int i = 0; i < buttons.Length; i++) { int n = i + 1; AddButton(buttons[i], () => { Answer = n; Close(); }, i == 0, i == buttons.Length - 1); }
             }
         }
+        public static bool Ask(Window o, string title, string text, string yes)
+        { var d = new Message(o, title, text, yes, "Отмена"); d.ShowDialog(); return d.Answer == 1; }
+        public static void Info(Window o, string title, string text) => new Message(o, title, text, "Понятно").ShowDialog();
         public static void Error(Window o, string title, string text) => new Message(o, title, text, "Понятно").ShowDialog();
         /// <summary>true — сохранить, false — не сохранять, null — отмена.</summary>
         public static bool? AskSave(Window o, string name)
