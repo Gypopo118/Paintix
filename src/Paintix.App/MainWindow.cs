@@ -1,0 +1,469 @@
+using System;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Media;
+using Microsoft.Win32;
+using Paintix.Core;
+using Path = System.IO.Path;
+
+namespace Paintix
+{
+    sealed class MainWindow : Window
+    {
+        readonly Painter painter = new Painter(); readonly Editor ed; readonly Workspace work;
+        string path; double dpi = 96; bool refreshing;
+
+        readonly Dictionary<Tool, ToggleButton> tools = new Dictionary<Tool, ToggleButton>();
+        readonly List<(MenuItem item, Func<bool> enabled)> guarded = new List<(MenuItem, Func<bool>)>();
+        Button undo, redo, crop; Border current, status; MenuItem rulers, grid, statusItem;
+        StackPanel sizePanel, textPanel; TextBlock hint, posText, selText, sizeText, fileText, sizeLabel; TextBox sizeBox; Slider slider;
+        ComboBox fonts, fontSize, zoomBox; ToggleButton bold, italic, underline, strike, alignL, alignC, alignR;
+
+        static readonly uint[,] Palette =
+        {   // тёмный, основной, светлый
+            { 0xFF000000, 0xFF404347, 0xFF7F8388 }, { 0xFFA6AAAF, 0xFFD3D6D9, 0xFFFFFFFF },
+            { 0xFF9B1C1C, 0xFFE53935, 0xFFF4A09C }, { 0xFFB45309, 0xFFF57C00, 0xFFFFC48A },
+            { 0xFFB28704, 0xFFFFD21F, 0xFFFFF0A3 }, { 0xFF1B6E33, 0xFF34A853, 0xFFA8DDB5 },
+            { 0xFF0B7285, 0xFF22B8CF, 0xFFA5E3EC }, { 0xFF123F8C, 0xFF1E6FE0, 0xFFA3C7F7 },
+            { 0xFF55239A, 0xFF8E44E0, 0xFFD3B6F5 }, { 0xFFA61E66, 0xFFEC4899, 0xFFF9BBD9 },
+        };
+
+        public MainWindow()
+        {
+            ed = new Editor(painter); work = new Workspace(ed, painter);
+            Width = 1240; Height = 820; MinWidth = 820; MinHeight = 520; FontFamily = new FontFamily("Segoe UI"); FontSize = 12.5;
+            WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true; AllowDrop = true;
+            SetResourceReference(BackgroundProperty, "Panel"); SetResourceReference(ForegroundProperty, "Ink");
+            Native.DarkTitle(this);
+
+            var root = new DockPanel();
+            Dock(root, TopRow(), System.Windows.Controls.Dock.Top); Dock(root, ToolBand(), System.Windows.Controls.Dock.Top);
+            Dock(root, Options(), System.Windows.Controls.Dock.Top); Dock(root, status = StatusRow(), System.Windows.Controls.Dock.Bottom);
+            root.Children.Add(work); Content = root;
+
+            work.Rulers = rulers.IsChecked = Settings.Bool("rulers", true);
+            work.GridLines = grid.IsChecked = Settings.Bool("grid", false);
+            statusItem.IsChecked = Settings.Bool("status", true); status.Visibility = statusItem.IsChecked ? Visibility.Visible : Visibility.Collapsed;
+
+            ed.Changed += Refresh; ed.ToolChanged += Refresh; work.ViewChanged += Refresh; work.PointerMoved += RefreshPointer;
+            work.MenuRequested += o => OpenMenu(o);
+            PreviewKeyDown += OnKey; PreviewKeyUp += (s, e) => { if (e.Key == Key.System && altUsed) { altUsed = false; e.Handled = true; } };
+            PreviewMouseDown += (s, e) => { if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) altUsed = true; };
+            DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+            Drop += OnDropFiles; Closing += OnClosing;
+            Loaded += (s, e) => { NewDocument(); work.FocusView(); };
+        }
+        bool altUsed; string sizeOwner;
+
+        protected override void OnDpiChanged(DpiScale o, DpiScale n) { base.OnDpiChanged(o, n); work.SetDpi(n.DpiScaleX); }
+
+        static void Dock(DockPanel p, UIElement e, Dock d) { DockPanel.SetDock(e, d); p.Children.Add(e); }
+        static T Res<T>(T e, DependencyProperty p, string key) where T : FrameworkElement { e.SetResourceReference(p, key); return e; }
+
+        // ================= верхнее меню =================
+        MenuItem Item(string head, string keys, Action run, Func<bool> enabled = null)
+        {
+            var m = new MenuItem { Header = head, InputGestureText = keys ?? "" };
+            if (run != null) m.Click += (s, e) => { work.CommitText(); run(); };
+            if (enabled != null) guarded.Add((m, enabled)); return m;
+        }
+        static MenuItem Sub(string head, params object[] items) { var m = new MenuItem { Header = head }; foreach (var i in items) m.Items.Add(i); return m; }
+        void Guard() { foreach (var g in guarded) g.item.IsEnabled = g.enabled(); }
+
+        UIElement TopRow()
+        {
+            var menu = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
+            var file = Sub("_Файл", Item("Создать", "Ctrl+N", () => { if (AskSave()) NewDocument(); }), Item("Открыть...", "Ctrl+O", Open), Item("Сохранить", "Ctrl+S", () => Save()),
+                Item("Сохранить как...", "Ctrl+Shift+S", () => SaveAs()), new Separator(), Item("Печать...", "Ctrl+P", Print), Item("Свойства...", "", Properties), new Separator(), Item("Выход", "Alt+F4", Close));
+            var edit = Sub("_Правка", Item("Отменить", "Ctrl+Z", ed.Undo, () => ed.CanUndo), Item("Повторить", "Ctrl+Y", ed.Redo, () => ed.CanRedo), new Separator(),
+                Item("Вырезать", "Ctrl+X", Cut, () => ed.HasSelection), Item("Копировать", "Ctrl+C", Copy, () => ed.HasSelection), Item("Вставить", "Ctrl+V", Paste, ClipStore.CanPaste), Item("Удалить", "Delete", ed.Delete, () => ed.HasSelection),
+                new Separator(), Item("Выбрать всё", "Ctrl+A", ed.SelectAll));
+            var zoom = Sub("Масштаб", Item("Увеличить", "Ctrl +", () => work.ZoomStep(1)), Item("Уменьшить", "Ctrl -", () => work.ZoomStep(-1)), Item("100%", "Ctrl+0", () => work.SetZoom(1)), Item("По размеру окна", "Ctrl+9", () => work.ZoomToFit()));
+            rulers = Check("Линейки", v => work.Rulers = v, "rulers"); grid = Check("Линии сетки", v => work.GridLines = v, "grid");
+            statusItem = Check("Строка состояния", v => status.Visibility = v ? Visibility.Visible : Visibility.Collapsed, "status");
+            var view = Sub("_Вид", zoom, new Separator(), rulers, grid, statusItem);
+            foreach (var m in new[] { file, edit, view }) { m.SubmenuOpened += (s, e) => Guard(); menu.Items.Add(m); }
+
+            var row = new DockPanel { Margin = new Thickness(6, 3, 10, 3), LastChildFill = false };
+            Dock(row, menu, System.Windows.Controls.Dock.Left);
+            redo = IconButton(Icons.Redo, "Повторить (Ctrl+Y)", ed.Redo); undo = IconButton(Icons.Undo, "Отменить (Ctrl+Z)", ed.Undo);
+            Dock(row, redo, System.Windows.Controls.Dock.Right); Dock(row, undo, System.Windows.Controls.Dock.Right);
+            return row;
+        }
+
+        MenuItem Check(string head, Action<bool> set, string key)
+        {
+            var m = new MenuItem { Header = head, IsCheckable = true };
+            m.Click += (s, e) => { set(m.IsChecked); Settings.Set(key, m.IsChecked); Settings.Save(); }; return m;
+        }
+
+        // ================= панель инструментов =================
+        Button IconButton(string[] icon, string tip, Action run)
+        {
+            var b = new Button { Content = Icons.Make(icon), ToolTip = tip }; b.SetResourceReference(StyleProperty, "IconButton");
+            b.Click += (s, e) => { work.CommitText(); run(); work.FocusView(); }; return b;
+        }
+        ToggleButton Toggle(object content, string tip)
+        { var b = new ToggleButton { Content = content, ToolTip = tip }; b.SetResourceReference(StyleProperty, "IconToggle"); return b; }
+
+        ToggleButton ToolButton(Tool t, string[] icon, string tip)
+        {
+            var b = Toggle(Icons.Make(icon), tip); tools[t] = b;
+            b.Click += (s, e) => { work.CommitText(); ed.Tool = t; Refresh(); work.FocusView(); }; return b;
+        }
+
+        static UIElement Group(string name, params UIElement[] items)
+        {
+            var g = new UniformGrid { Rows = 2, Columns = (items.Length + 1) / 2, VerticalAlignment = VerticalAlignment.Top };
+            // Заполняем по столбцам, чтобы парные кнопки стояли друг под другом.
+            for (int r = 0; r < 2; r++) for (int c = 0; c < g.Columns; c++) { int i = c * 2 + r; g.Children.Add(i < items.Length ? items[i] : new Border()); }
+            return Labeled(name, g);
+        }
+        static UIElement Labeled(string name, UIElement body)
+        {
+            var s = new DockPanel { Margin = new Thickness(10, 4, 10, 4) };
+            var l = Res(new TextBlock { Text = name, FontSize = 11, HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) }, TextBlock.ForegroundProperty, "Muted");
+            DockPanel.SetDock(l, System.Windows.Controls.Dock.Bottom); s.Children.Add(l); s.Children.Add(body);
+            return Res(new Border { Child = s, BorderThickness = new Thickness(0, 0, 1, 0) }, Border.BorderBrushProperty, "Line");
+        }
+
+        UIElement ToolBand()
+        {
+            var p = new StackPanel { Orientation = Orientation.Horizontal };
+            p.Children.Add(Group("Выделение", ToolButton(Tool.Cursor, Icons.Cursor, "Курсор: выбрать, двигать, менять размер (V)"), IconButton(Icons.SelectAll, "Выбрать всё (Ctrl+A)", ed.SelectAll),
+                ToolButton(Tool.SelectRect, Icons.SelectRect, "Выделение прямоугольником"), ToolButton(Tool.SelectEllipse, Icons.SelectEllipse, "Выделение овалом (Shift — круг)")));
+            crop = IconButton(Icons.Crop, "Обрезать холст по выделению или по краям выбранной картинки", ed.Crop);
+            p.Children.Add(Group("Изображение", crop, IconButton(Icons.Resize, "Изменить размер", Resize), IconButton(Icons.RotateLeft, "Повернуть влево", () => ed.Rotate(3)), IconButton(Icons.RotateRight, "Повернуть вправо", () => ed.Rotate(1)),
+                IconButton(Icons.FlipH, "Отразить по горизонтали", () => ed.Flip(true)), IconButton(Icons.FlipV, "Отразить по вертикали", () => ed.Flip(false))));
+            p.Children.Add(Group("Инструменты", ToolButton(Tool.Pencil, Icons.Pencil, "Карандаш"), ToolButton(Tool.Eraser, Icons.Eraser, "Ластик: стирает верхний слой, открывая нижний"),
+                ToolButton(Tool.Text, Icons.Text, "Текст"), ToolButton(Tool.Picker, Icons.Picker, "Пипетка: взять цвет с холста (или Alt + щелчок)")));
+            p.Children.Add(Group("Фигуры", ToolButton(Tool.Line, Icons.Line, "Прямая линия (Shift — ровно по 45°)"), ToolButton(Tool.Arrow, Icons.Arrow, "Стрелка"), ToolButton(Tool.Rect, Icons.Rect, "Прямоугольник"),
+                ToolButton(Tool.RoundRect, Icons.RoundRect, "Прямоугольник со скруглёнными углами"), ToolButton(Tool.Ellipse, Icons.Ellipse, "Овал (Shift — круг)")));
+            p.Children.Add(Colors());
+            return Res(new Border { Child = p, BorderThickness = new Thickness(0, 1, 0, 1) }, Border.BorderBrushProperty, "Line");
+        }
+
+        UIElement Colors()
+        {
+            var p = new StackPanel { Orientation = Orientation.Horizontal };
+            current = Res(new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2), Margin = new Thickness(0, 0, 10, 0), ToolTip = "Текущий цвет", VerticalAlignment = VerticalAlignment.Center }, Border.BorderBrushProperty, "Muted");
+            p.Children.Add(current);
+            var g = new UniformGrid { Rows = 3, Columns = Palette.GetLength(0), VerticalAlignment = VerticalAlignment.Center };
+            for (int r = 0; r < 3; r++) for (int c = 0; c < Palette.GetLength(0); c++)
+            {
+                uint v = Palette[c, r];
+                var b = new Border { Width = 17, Height = 17, Margin = new Thickness(1.5), CornerRadius = new CornerRadius(3), Background = Painter.Solid(v), BorderThickness = new Thickness(1), Cursor = Cursors.Hand, BorderBrush = Painter.Solid(0x55FFFFFF) };
+                b.MouseEnter += (s, e) => b.BorderBrush = Brushes.White; b.MouseLeave += (s, e) => b.BorderBrush = Painter.Solid(0x55FFFFFF);
+                b.MouseLeftButtonDown += (s, e) => { SetColor(v); e.Handled = true; }; g.Children.Add(b);
+            }
+            p.Children.Add(g);
+            var more = IconButton(Icons.Plus, "Другой цвет", () => { }); more.Margin = new Thickness(8, 0, 0, 0);
+            more.Click += (s, e) => { var d = new ColorDialog(this, ed.Color); if (d.ShowDialog() == true) SetColor(d.Value); };
+            p.Children.Add(more);
+            return Labeled("Цвет", p);
+        }
+
+        void SetColor(uint c) { if (work.IsEditingText) { ed.ClearSelection(); ed.SetColor(c); work.Restyle(t => t with { Color = c }); } else ed.SetColor(c); work.FocusView(); Refresh(); }
+
+        // ================= строка настроек =================
+        UIElement Options()
+        {
+            var host = new Grid { Height = 38, Margin = new Thickness(12, 0, 12, 0) };
+            hint = Res(new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis }, TextBlock.ForegroundProperty, "Muted");
+
+            sizePanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            sizeLabel = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+            slider = new Slider { Width = 220, Minimum = 1, Maximum = 50, VerticalAlignment = VerticalAlignment.Center };
+            sizeBox = new TextBox { Width = 52, Margin = new Thickness(12, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            slider.ValueChanged += (s, e) => { if (!refreshing) ed.SetSize(Math.Round(slider.Value)); };
+            Action take = () => { if (!refreshing && double.TryParse(sizeBox.Text, out var v)) ed.SetSize(Math.Round(v)); Refresh(); };
+            sizeBox.KeyDown += (s, e) => { if (e.Key == Key.Enter) { take(); work.FocusView(); } }; sizeBox.LostKeyboardFocus += (s, e) => take();
+            sizePanel.Children.Add(sizeLabel); sizePanel.Children.Add(slider); sizePanel.Children.Add(sizeBox);
+            sizePanel.Children.Add(Res(new TextBlock { Text = "пикселей", VerticalAlignment = VerticalAlignment.Center }, TextBlock.ForegroundProperty, "Muted"));
+
+            textPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            fonts = new ComboBox { Width = 210, ToolTip = "Шрифт" };
+            foreach (var f in System.Windows.Media.Fonts.SystemFontFamilies.Select(f => f.Source).OrderBy(x => x, StringComparer.CurrentCultureIgnoreCase)) fonts.Items.Add(f);
+            fonts.SelectionChanged += (s, e) => { if (!refreshing && fonts.SelectedItem is string f) ApplyStyle(t => t with { Font = f }); };
+            fonts.DropDownClosed += (s, e) => work.FocusView();
+            fontSize = new ComboBox { Width = 72, IsEditable = true, ToolTip = "Размер", Margin = new Thickness(8, 0, 10, 0), IsTextSearchEnabled = false };
+            foreach (var n in new[] { 10, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 60, 72, 96, 144, 200 }) fontSize.Items.Add(n.ToString());
+            fontSize.SelectionChanged += (s, e) => { if (!refreshing && fontSize.SelectedItem is string v) TakeSize(v); };
+            fontSize.DropDownClosed += (s, e) => work.FocusView();
+            fontSize.KeyDown += (s, e) => { if (e.Key == Key.Enter) { TakeSize(fontSize.Text); work.FocusView(); } };
+            fontSize.LostKeyboardFocus += (s, e) => { if (!refreshing && !fontSize.IsKeyboardFocusWithin) TakeSize(fontSize.Text); };
+            textPanel.Children.Add(fonts); textPanel.Children.Add(fontSize);
+            bold = Letter("Ж", "Полужирный", t => t.FontWeight = FontWeights.Bold, t => t with { Bold = !t.Bold });
+            italic = Letter("К", "Курсив", t => t.FontStyle = FontStyles.Italic, t => t with { Italic = !t.Italic });
+            underline = Letter("Ч", "Подчёркнутый", t => t.TextDecorations = TextDecorations.Underline, t => t with { Underline = !t.Underline });
+            strike = Letter("З", "Зачёркнутый", t => t.TextDecorations = TextDecorations.Strikethrough, t => t with { Strike = !t.Strike });
+            alignL = Align(Icons.AlignLeft, "По левому краю", TextAlign.Left); alignL.Margin = new Thickness(12, 0, 0, 0);
+            alignC = Align(Icons.AlignCenter, "По центру", TextAlign.Center); alignR = Align(Icons.AlignRight, "По правому краю", TextAlign.Right);
+            host.Children.Add(hint); host.Children.Add(sizePanel); host.Children.Add(textPanel);
+            return host;
+        }
+
+        ToggleButton Letter(string c, string tip, Action<TextBlock> look, Func<TextObject, TextObject> f)
+        {
+            var t = new TextBlock { Text = c, FontSize = 15, FontFamily = new FontFamily("Segoe UI") }; look(t);
+            var b = Toggle(t, tip); b.Click += (s, e) => ApplyStyle(f); textPanel.Children.Add(b); return b;
+        }
+        ToggleButton Align(string[] icon, string tip, TextAlign a)
+        { var b = Toggle(Icons.Make(icon), tip); b.Click += (s, e) => ApplyStyle(t => t with { Align = a }); textPanel.Children.Add(b); return b; }
+
+        void TakeSize(string v) { if (double.TryParse(v.Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out var n) && n >= 1 && n <= 1000 && Math.Abs(n - CurrentText.Size) > 0.01) ApplyStyle(t => t with { Size = n }); }
+
+        TextObject CurrentText => work.EditingText ?? ed.Selected as TextObject ?? ed.TextStyle;
+
+        void ApplyStyle(Func<TextObject, TextObject> f)
+        {
+            if (work.IsEditingText) work.Restyle(f); else ed.SetTextStyle(f);
+            Refresh();
+        }
+
+        // ================= строка состояния =================
+        Border StatusRow()
+        {
+            var d = new DockPanel { Margin = new Thickness(12, 0, 8, 0), Height = 30, LastChildFill = false };
+            Func<double, TextBlock> cell = w => { var t = Res(new TextBlock { MinWidth = w, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 18, 0) }, TextBlock.ForegroundProperty, "Muted"); Dock(d, t, System.Windows.Controls.Dock.Left); return t; };
+            posText = cell(90); selText = cell(150); sizeText = cell(130); fileText = cell(80);
+            var plus = IconButton(Icons.Plus, "Увеличить", () => work.ZoomStep(1)); var minus = IconButton(Icons.Minus, "Уменьшить", () => work.ZoomStep(-1));
+            zoomBox = new ComboBox { Width = 92, Height = 24, ToolTip = "Масштаб", VerticalAlignment = VerticalAlignment.Center };
+            foreach (var z in new[] { "По окну", "10%", "25%", "50%", "75%", "100%", "150%", "200%", "300%", "400%", "600%", "800%" }) zoomBox.Items.Add(z);
+            zoomBox.SelectionChanged += (s, e) =>
+            {
+                if (refreshing || !(zoomBox.SelectedItem is string z)) return;
+                Dispatcher.BeginInvoke(new Action(() => { if (z.EndsWith("%")) work.SetZoom(double.Parse(z.TrimEnd('%')) / 100); else work.ZoomToFit(); work.FocusView(); }));
+            };
+            plus.Height = minus.Height = 26; plus.VerticalAlignment = minus.VerticalAlignment = VerticalAlignment.Center;
+            Dock(d, plus, System.Windows.Controls.Dock.Right); Dock(d, zoomBox, System.Windows.Controls.Dock.Right); Dock(d, minus, System.Windows.Controls.Dock.Right);
+            return Res(new Border { Child = d, BorderThickness = new Thickness(0, 1, 0, 0) }, Border.BorderBrushProperty, "Line");
+        }
+
+        public static string Bytes(long n) => n < 1024 ? n + " Б" : n < 1048576 ? (n / 1024.0).ToString("0.#") + " КБ" : (n / 1048576.0).ToString("0.#") + " МБ";
+
+        // ================= обновление =================
+        void Refresh()
+        {
+            if (refreshing || !IsInitializedUi) return;
+            refreshing = true;
+            try
+            {
+                foreach (var p in tools) p.Value.IsChecked = p.Key == ed.Tool;
+                undo.IsEnabled = ed.CanUndo; redo.IsEnabled = ed.CanRedo; crop.IsEnabled = ed.CanCrop;
+                current.Background = Painter.Solid(ed.Color);
+                Title = (ed.IsDirty ? "*" : "") + DocName + " — Paintix";
+
+                bool text = work.IsEditingText || ed.Selected is TextObject || ed.Tool == Tool.Text;
+                bool size = !text && (ed.Selected is BoxObject || ed.Selected is LineObject || ed.Tool == Tool.Pencil || ed.Tool == Tool.Eraser || ed.Tool >= Tool.Line);
+                textPanel.Visibility = text ? Visibility.Visible : Visibility.Collapsed; sizePanel.Visibility = size ? Visibility.Visible : Visibility.Collapsed;
+                hint.Visibility = text || size ? Visibility.Collapsed : Visibility.Visible;
+                if (size)
+                {
+                    slider.Maximum = ed.Tool == Tool.Eraser ? 200 : 50; slider.Value = ed.ActiveSize;
+                    string owner = ed.Tool + "/" + ed.SelectedId;
+                    if (!sizeBox.IsKeyboardFocused || owner != sizeOwner) sizeBox.Text = ed.ActiveSize.ToString("0.#");
+                    sizeOwner = owner; sizeLabel.Text = ed.Tool == Tool.Eraser ? "Размер ластика" : "Толщина";
+                }
+                else if (text)
+                {
+                    var t = CurrentText; fonts.SelectedItem = t.Font; string fs = t.Size.ToString("0.#", CultureInfo.InvariantCulture);
+                    if (!fontSize.IsKeyboardFocusWithin || fontSize.IsDropDownOpen) { fontSize.SelectedItem = fontSize.Items.Contains(fs) ? fs : null; fontSize.Text = fs; }
+                    bold.IsChecked = t.Bold; italic.IsChecked = t.Italic; underline.IsChecked = t.Underline; strike.IsChecked = t.Strike;
+                    alignL.IsChecked = t.Align == TextAlign.Left; alignC.IsChecked = t.Align == TextAlign.Center; alignR.IsChecked = t.Align == TextAlign.Right;
+                }
+                else hint.Text = Hint();
+
+                var b = ed.Marquee != null ? ed.Marquee.Rect : ed.Selected?.Bounds.RoundOut() ?? new Rc();
+                selText.Text = b.IsEmpty ? "" : $"Выделено: {b.W:0} × {b.H:0}"; sizeText.Text = $"Холст: {ed.State.W} × {ed.State.H}";
+                string z = (work.Zoom * 100).ToString("0") + "%"; if (!zoomBox.Items.Contains(z)) { if (zoomBox.Items.Count > 12) zoomBox.Items.RemoveAt(12); zoomBox.Items.Add(z); }
+                zoomBox.SelectedItem = z;
+                if (!ed.Busy) painter.Trim(ed.State);
+            }
+            finally { refreshing = false; }
+            RefreshPointer();
+        }
+        bool IsInitializedUi => zoomBox != null && work != null;
+
+        string Hint()
+        {
+            switch (ed.Tool)
+            {
+                case Tool.SelectRect: case Tool.SelectEllipse: return ed.Marquee == null ? "Обведите область. Инструмент только выделяет и ничего не двигает." : "Можно копировать, вырезать, удалить или обрезать холст по выделению.";
+                case Tool.Picker: return "Щёлкните по цвету на холсте.";
+                default: return ed.Selected is ImageObject ? "Тяните картинку, чтобы двигать, или маркеры, чтобы менять размер. «Обрезать» подгонит холст по её краям." : "Щёлкните по картинке, тексту или фигуре, чтобы снова их править.";
+            }
+        }
+
+        void RefreshPointer()
+        {
+            var p = work.Pointer; posText.Text = work.PointerInside && ed.State.Canvas.Contains(p) ? $"{Math.Floor(p.X):0}, {Math.Floor(p.Y):0}" : "";
+        }
+
+        // ================= контекстное меню =================
+        void OpenMenu(bool onObject)
+        {
+            var sel = ed.HasSelection; guarded.RemoveAll(g => g.item.Tag as string == "ctx");
+            var turn = Sub("Повернуть", Item("Вправо на 90°", "", () => ed.Rotate(1)), Item("Влево на 90°", "", () => ed.Rotate(3)), Item("На 180°", "", () => ed.Rotate(2)));
+            var flip = Sub("Отразить", Item("По горизонтали", "", () => ed.Flip(true)), Item("По вертикали", "", () => ed.Flip(false)));
+            var m = new ContextMenu { PlacementTarget = work, Placement = PlacementMode.MousePoint };
+            Action<MenuItem, bool> add = (i, on) => { i.IsEnabled = on; m.Items.Add(i); };
+            add(Item("Вырезать", "Ctrl+X", Cut), sel); add(Item("Копировать", "Ctrl+C", Copy), sel); add(Item("Вставить", "Ctrl+V", Paste), ClipStore.CanPaste());
+            m.Items.Add(new Separator());
+            add(Item("Обрезать", "", ed.Crop), ed.CanCrop); if (!onObject) add(Item("Выбрать всё", "Ctrl+A", ed.SelectAll), true); add(Item("Удалить", "Delete", ed.Delete), sel);
+            m.Items.Add(new Separator());
+            m.Items.Add(turn); m.Items.Add(flip); add(Item("Изменить размер...", "", Resize), true);
+            if (onObject) { m.Items.Add(new Separator()); add(Item("На передний план", "", ed.ToFront), true); add(Item("На задний план", "", ed.ToBack), true); }
+            m.IsOpen = true;
+        }
+
+        // ================= команды =================
+        void Copy() { var r = ed.CopyPixels(); if (r != null) ClipStore.Copy(r, ed.CopyObject()); }
+        void Cut() { if (!ed.HasSelection) return; Copy(); ed.Delete(); }
+        void Paste()
+        {
+            int w = ed.State.W, h = ed.State.H;
+            try { ClipStore.Paste(ed); }
+            catch (Exception e) when (e is NotSupportedException || e is IOException || e is InvalidOperationException || e is FormatException)
+            { Dialogs.Error(this, "Не удалось вставить", e is InvalidOperationException ? e.Message : "В буфере нет картинки, которую можно прочитать."); return; }
+            if (ed.State.W != w || ed.State.H != h) work.ZoomToFit(true);
+        }
+        void Resize()
+        {
+            string what = ed.Marquee != null ? "Выделение" : ed.Selected != null ? "Объект" : "Весь рисунок";
+            var d = new ResizeDialog(this, ed.CurrentSize, what); if (d.ShowDialog() == true) ed.Resize(d.Result.X, d.Result.Y);
+        }
+        void Properties()
+        {
+            var d = new PropertiesDialog(this, ed.State, path, dpi); if (d.ShowDialog() != true) return;
+            if (d.W != ed.State.W || d.H != ed.State.H || d.Transparent != ed.State.Transparent) ed.SetCanvas(d.W, d.H, d.Transparent);
+            Settings.Set("w", ed.State.W); Settings.Set("h", ed.State.H); Settings.Save();
+        }
+        void Print() => new PrintDialogEx(this, painter.FlattenBitmap(ed.State with { Transparent = false }, ed.State.Canvas), dpi, DocName).ShowDialog();
+
+        // ================= файлы =================
+        string DocName => path == null ? "Безымянный" : Path.GetFileName(path);
+
+        void NewDocument()
+        {
+            path = null; dpi = 96; fileText.Text = "";
+            ed.Reset(new DocState { W = Num.Clamp(Settings.Int("w", 1280), 1, Raster.MaxSide), H = Num.Clamp(Settings.Int("h", 720), 1, Raster.MaxSide) });
+            work.ZoomToFit(true);
+        }
+
+        bool AskSave()
+        {
+            work.CommitText(); if (!ed.IsDirty) return true;
+            var a = Dialogs.AskSave(this, DocName); return a == null ? false : a == false || Save();
+        }
+
+        void Open()
+        {
+            if (!AskSave()) return;
+            var d = new OpenFileDialog { Filter = Files.OpenFilter }; if (d.ShowDialog(this) == true) OpenFile(d.FileName);
+        }
+
+        public void OpenFile(string file)
+        {
+            try
+            {
+                var r = Files.Load(file, out dpi); path = Path.GetFullPath(file);
+                ed.Reset(new DocState { W = r.Width, H = r.Height, Background = r, Transparent = r.HasTransparency });
+                fileText.Text = Bytes(new FileInfo(file).Length); work.ZoomToFit(true); Refresh();
+            }
+            catch (Exception e) when (e is IOException || e is NotSupportedException || e is UnauthorizedAccessException || e is InvalidOperationException || e is FormatException || e is ArgumentException)
+            { Dialogs.Error(this, "Не удалось открыть файл", e is NotSupportedException || e is FormatException ? "Этот формат не поддерживается или файл повреждён." : e.Message); }
+        }
+
+        bool Save() { work.CommitText(); return path != null && Files.CanSaveAs(path) ? Write(path) : SaveAs(); }
+
+        bool SaveAs()
+        {
+            work.CommitText();
+            var d = new SaveFileDialog { Filter = Files.SaveFilter, AddExtension = true, DefaultExt = ".png", FileName = path == null ? "Рисунок" : Path.GetFileNameWithoutExtension(path) };
+            if (path != null) { d.InitialDirectory = Path.GetDirectoryName(path); var x = Path.GetExtension(path).ToLowerInvariant(); d.FilterIndex = x.StartsWith(".j") ? 2 : x == ".bmp" ? 3 : 1; }
+            if (d.ShowDialog(this) != true) return false;
+            string f = d.FileName; if (!Files.CanSaveAs(f)) f += ".png";
+            return Write(f);
+        }
+
+        bool Write(string file)
+        {
+            try { Files.Save(painter, ed.State, file, dpi); }
+            catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException) { Dialogs.Error(this, "Не удалось сохранить", e.Message); return false; }
+            path = file; fileText.Text = Bytes(new FileInfo(file).Length); ed.MarkSaved(); Refresh(); return true;
+        }
+
+        void OnDropFiles(object s, DragEventArgs e)
+        {
+            if (!(e.Data.GetData(DataFormats.FileDrop) is string[] f) || f.Length == 0) return;
+            work.CommitText(); int w = ed.State.W, h = ed.State.H;
+            try { ed.PasteImage(Files.Load(f[0], out _)); }
+            catch (Exception x) when (x is IOException || x is NotSupportedException || x is InvalidOperationException || x is FormatException || x is UnauthorizedAccessException)
+            { Dialogs.Error(this, "Не удалось вставить файл", x is InvalidOperationException ? x.Message : "Этот формат не поддерживается или файл повреждён."); return; }
+            if (ed.State.W != w || ed.State.H != h) work.ZoomToFit(true);
+        }
+
+        void OnClosing(object s, CancelEventArgs e) { if (!AskSave()) e.Cancel = true; }
+
+        // ================= клавиатура =================
+        void OnKey(object s, KeyEventArgs e)
+        {
+            bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+            bool typing = Keyboard.FocusedElement is TextBox;
+            if (e.Key == Key.Escape)
+            {
+                if (work.IsEditingText) { work.CommitText(); e.Handled = true; }
+                else if (typing) { work.FocusView(); e.Handled = true; }
+                else if (!(Keyboard.FocusedElement is MenuItem)) { ed.Escape(); e.Handled = true; }
+                return;
+            }
+            Action run = null;
+            if (ctrl && !alt)
+                switch (e.Key)
+                {
+                    case Key.N: run = () => { if (AskSave()) NewDocument(); }; break;
+                    case Key.O: run = Open; break;
+                    case Key.S: run = () => { if (shift) SaveAs(); else Save(); }; break;
+                    case Key.P: run = Print; break;
+                    case Key.OemPlus: case Key.Add: run = () => work.ZoomStep(1); break;
+                    case Key.OemMinus: case Key.Subtract: run = () => work.ZoomStep(-1); break;
+                    case Key.D0: case Key.NumPad0: run = () => work.SetZoom(1); break;
+                    case Key.D9: case Key.NumPad9: run = () => work.ZoomToFit(); break;
+                }
+            if (run != null) { e.Handled = true; if (!ed.Busy) { work.CommitText(); run(); } return; }
+            if (typing || ed.Busy || Keyboard.FocusedElement is ComboBox || Keyboard.FocusedElement is ComboBoxItem || Keyboard.FocusedElement is MenuItem) return;
+            if (ctrl && !alt)
+                switch (e.Key)
+                {
+                    case Key.Z: run = shift ? (Action)ed.Redo : ed.Undo; break;
+                    case Key.Y: run = ed.Redo; break;
+                    case Key.X: run = Cut; break;
+                    case Key.C: run = Copy; break;
+                    case Key.V: run = Paste; break;
+                    case Key.A: run = ed.SelectAll; break;
+                }
+            else if (!alt)
+            {
+                double step = shift ? 10 : 1;
+                switch (e.Key)
+                {
+                    case Key.Delete: run = ed.Delete; break;
+                    case Key.Left: run = () => ed.Nudge(-step, 0); break;
+                    case Key.Right: run = () => ed.Nudge(step, 0); break;
+                    case Key.Up: run = () => ed.Nudge(0, -step); break;
+                    case Key.Down: run = () => ed.Nudge(0, step); break;
+                    case Key.V: run = () => ed.Tool = Tool.Cursor; break;
+                }
+            }
+            if (run != null) { run(); e.Handled = true; }
+        }
+    }
+}
