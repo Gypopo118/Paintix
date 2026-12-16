@@ -1,6 +1,26 @@
+# сборка
 bin/
 obj/
+out/
+*.exe
+TestResults/
+
+# среда разработки
+.vs/
+.vscode/
+.idea/
 *.user
-/Paintix.exe
-/Paintix-*.exe
+*.suo
+
+# временное и личное
+*.log
+*.tmp
+*.bak
+*.paintix-tmp
+settings*.txt
 /old/
+/backup/
+
+# рабочие заметки, не публикуются
+/CLAUDE.md
+/.claude/
