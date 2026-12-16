@@ -21,7 +21,11 @@ namespace Paintix
         public static readonly string[] FlipV = { "M5,12.5 L15,17.8 V12.5 Z", "M5,7.5 L15,2.2 V7.5 Z", "M2,10 H18" };
         public static readonly string[] Text = { "M4,6 V3.5 H16 V6 M10,3.5 V16.5 M7.3,16.5 H12.7" };
         public static readonly string[] Pencil = { "M3,17 L4,13 L13.8,3.2 L16.8,6.2 L7,16 Z M11.8,5.2 L14.8,8.2" };
-        public static readonly string[] Eraser = { "M7.6,16.5 L2.8,11.7 L11.4,3.1 L17,8.7 L9.2,16.5 Z M6.8,7.7 L12.4,13.3 M7.6,16.5 H17.5" };
+        // Пара ластиков: рабочая половина залита, под ней стёртая полоса.
+        public static readonly string[] SquareEraser = { "M9.6,2.6 L16.2,9.2 L9.6,15.8 L3,9.2 Z M4,18 H16.5", "M6.3,5.9 L12.9,12.5 L9.6,15.8 L3,9.2 Z" };
+        public static readonly string[] RoundEraser = { "M3.4,9.2 A6.3,6.3 0 1 1 16,9.2 A6.3,6.3 0 1 1 3.4,9.2 Z M4,18 H16.5", "M5.25,4.75 L14.15,13.65 A6.3,6.3 0 0 1 5.25,4.75 Z" };
+        public static readonly string[] Prev = { "M12.5,4 L6.5,10 L12.5,16" };
+        public static readonly string[] Next = { "M7.5,4 L13.5,10 L7.5,16" };
         public static readonly string[] Picker = { "M9.6,7.6 L12.4,10.4 L6.2,16.6 L3,17.2 L3.4,13.8 Z", "M8.2,6.2 L9.4,5 L11,6.6 L13.4,4.2 A1.9,1.9 0 0 1 16,6.8 L13.6,9.2 L15.2,10.8 L14,12 Z" };
         public static readonly string[] Line = { "M3.5,16.5 L16.5,3.5" };
         public static readonly string[] Arrow = { null, "M2.6,17 L11.2,7.6 L9.2,5.6 L17.5,2.5 L14.4,10.8 L12.4,8.8 L3,17.4 Z" };

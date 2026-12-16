@@ -19,10 +19,9 @@ namespace Paintix
                 if (w != null && w.IsLoaded) Dialogs.Error(w, "Операция не выполнена", text + "\n\nДокумент открыт, его можно сохранить.");
                 else { MessageBox.Show(e.Exception.ToString(), "Paintix"); app.Shutdown(1); }
             };
-            var main = new MainWindow();
+            var main = new MainWindow(args.Length > 0 ? args[0] : null);
             app.MainWindow = main;
             main.Icon = BitmapFrame.Create(new Uri("pack://application:,,,/Paintix;component/paintix.ico"));
-            if (args.Length > 0) main.Loaded += (s, e) => main.OpenFile(args[0]);
             app.Run(main);
         }
     }

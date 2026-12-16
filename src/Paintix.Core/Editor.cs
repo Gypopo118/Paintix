@@ -4,9 +4,9 @@ using System.Linq;
 
 namespace Paintix.Core
 {
-    public enum Tool { Cursor, SelectRect, SelectEllipse, Text, Pencil, Eraser, Picker, Line, Arrow, Rect, RoundRect, Ellipse }
+    public enum Tool { Cursor, SelectRect, SelectEllipse, Text, Pencil, Eraser, SquareEraser, Picker, Line, Arrow, Rect, RoundRect, Ellipse }
     public enum CursorKind { Arrow, Move, SizeNWSE, SizeNESW, SizeWE, SizeNS, Cross, Text, Brush, Picker }
-    public enum CanvasGrip { None, E, S, SE }
+    public enum CanvasGrip { None, NW, N, NE, E, SE, S, SW, W }
 
     /// <summary>Что ядру нужно от графической части.</summary>
     public interface IRenderer
@@ -23,8 +23,8 @@ namespace Paintix.Core
     public sealed class Editor
     {
         readonly IRenderer renderer;
-        History history;
-        DocState saved, preview;
+        Document doc;
+        DocState preview;
 
         public event Action Changed;
         public event Action ToolChanged;
@@ -34,12 +34,14 @@ namespace Paintix.Core
         public Editor(IRenderer r) { renderer = r; Reset(new DocState()); }
 
         // ---- состояние ----
-        public DocState State => preview ?? history.Current;
-        public DocState Committed => history.Current;
-        public bool IsDirty => !ReferenceEquals(saved, history.Current);
-        public bool CanUndo => history.CanUndo;
-        public bool CanRedo => history.CanRedo;
-        public int SelectedId { get; private set; }
+        public DocState State => preview ?? doc.History.Current;
+        public DocState Committed => doc.History.Current;
+        /// <summary>Документ активной вкладки.</summary>
+        public Document Document => doc;
+        public bool IsDirty => doc.IsDirty;
+        public bool CanUndo => doc.History.CanUndo;
+        public bool CanRedo => doc.History.CanRedo;
+        public int SelectedId { get => doc.SelectedId; private set => doc.SelectedId = value; }
         public DocObject Selected => SelectedId == 0 ? null : State.Find(SelectedId);
         public Region Marquee { get; private set; }
         public bool HasSelection => Marquee != null || Selected != null;
@@ -47,7 +49,14 @@ namespace Paintix.Core
 
         Tool tool = Tool.Cursor, toolBeforePicker = Tool.Cursor;
         public Tool Tool { get => tool; set => SetTool(value); }
-        public uint Color { get; private set; } = 0xFF000000;
+        public static bool IsEraserTool(Tool t) => t == Tool.Eraser || t == Tool.SquareEraser;
+        public bool IsEraser => IsEraserTool(tool);
+
+        // Два быстрых цвета: рисует активный, палитра меняет тоже его.
+        readonly uint[] colors = { 0xFF000000, 0xFFFFFFFF };
+        public int ActiveColor { get; private set; }
+        public uint ColorAt(int i) => colors[i];
+        public uint Color { get => colors[ActiveColor]; private set => colors[ActiveColor] = value; }
         public double LineThickness { get; private set; } = 5;
         public double PencilSize { get; private set; } = 3;
         public double EraserSize { get; private set; } = 24;
@@ -60,13 +69,21 @@ namespace Paintix.Core
 
         public void Reset(DocState s)
         {
-            history = new History(s); saved = s; preview = null; action = Act.None;
-            SelectedId = 0; Marquee = null; Raise();
+            action = Act.None; Show(new Document(s));
         }
-        public void MarkSaved() { saved = history.Current; Raise(); }
+
+        /// <summary>Переключает редактор на другой документ. Его история и выбранный объект сохраняются.</summary>
+        public void Show(Document d)
+        {
+            if (doc != null) Cancel();
+            doc = d; preview = null; Marquee = null; doc.History.BreakSeries();
+            if (tool != Tool.Cursor && tool != Tool.Picker) SelectedId = 0;
+            Raise();
+        }
+        public void MarkSaved() { doc.Saved = doc.History.Current; Raise(); }
         void Raise() => Changed?.Invoke();
 
-        void Push(DocState s, string key = null) { preview = null; history.Push(s, key); Raise(); }
+        void Push(DocState s, string key = null) { preview = null; doc.History.Push(s, key); Raise(); }
 
         public void SetTool(Tool t)
         {
@@ -75,7 +92,7 @@ namespace Paintix.Core
             tool = t;
             if (t != Tool.Cursor && t != Tool.Picker) SelectedId = 0;
             if (t != Tool.SelectRect && t != Tool.SelectEllipse && t != Tool.Picker) Marquee = null;
-            history.BreakSeries();
+            doc.History.BreakSeries();
             ToolChanged?.Invoke(); Raise();
         }
 
@@ -96,20 +113,30 @@ namespace Paintix.Core
             if (n != null && n != o) Push(State.Replace(n), "color" + o.Id); else Raise();
         }
 
+        /// <summary>Выбирает один из двух быстрых цветов; действует так же, как выбор цвета в палитре.</summary>
+        public void ActivateColor(int i) { ActiveColor = i; SetColor(colors[i]); }
+
+        /// <summary>Цвета нового документа: чёрный активен, белый запасной. Объекты не перекрашивает.</summary>
+        public void ResetColors()
+        {
+            colors[0] = 0xFF000000; colors[1] = 0xFFFFFFFF; ActiveColor = 0;
+            TextStyle = TextStyle with { Color = Color }; Raise();
+        }
+
         public double ActiveSize
         {
             get
             {
                 if (Selected is BoxObject b) return b.Thickness;
                 if (Selected is LineObject l) return l.Thickness;
-                return tool == Tool.Eraser ? EraserSize : tool == Tool.Pencil ? PencilSize : LineThickness;
+                return IsEraser ? EraserSize : tool == Tool.Pencil ? PencilSize : LineThickness;
             }
         }
 
         public void SetSize(double v)
         {
             var o = Selected;
-            if (tool == Tool.Eraser) EraserSize = Num.Clamp(v, 1, 200);
+            if (IsEraser) EraserSize = Num.Clamp(v, 1, 200);
             else if (tool == Tool.Pencil) PencilSize = Num.Clamp(v, 1, 50);
             else LineThickness = v = Num.Clamp(v, 1, 50);
             DocObject n = null;
@@ -168,21 +195,21 @@ namespace Paintix.Core
             if (o is ImageObject m)
             {
                 double k = m.Pixels.Width / m.Place.W;
-                return m.Pixels.AnyInCircle((p.X - m.Place.X) * k, (p.Y - m.Place.Y) * k, (m.Ink ? tol : Math.Min(1, tol)) * k);
+                return m.Pixels.AnyUnder((p.X - m.Place.X) * k, (p.Y - m.Place.Y) * k, (m.Ink ? tol : Math.Min(1, tol)) * k);
             }
             return HitInk(o, p, tol);
         }
 
-        bool HitInk(DocObject o, Pt p, double radius)
+        bool HitInk(DocObject o, Pt p, double radius, bool square = false)
         {
             if (o is ImageObject m)
             {
                 double k = m.Pixels.Width / m.Place.W;
-                return m.Pixels.AnyInCircle((p.X - m.Place.X) * k, (p.Y - m.Place.Y) * k, radius * k);
+                return m.Pixels.AnyUnder((p.X - m.Place.X) * k, (p.Y - m.Place.Y) * k, radius * k, square);
             }
             if (!o.Bounds.Inflate(radius + 1).Contains(p)) return false;
             var r = renderer.Rasterize(o, out var at);
-            return r.AnyInCircle(p.X - at.X, p.Y - at.Y, radius);
+            return r.AnyUnder(p.X - at.X, p.Y - at.Y, radius, square);
         }
 
         Grip HitSelected(Pt p)
@@ -236,32 +263,46 @@ namespace Paintix.Core
         {
             if (HitActive(p) != Grip.None) return CanvasGrip.None;
             var v = new Pt(p.X * ViewScale, p.Y * ViewScale);
-            foreach (var g in new[] { CanvasGrip.SE, CanvasGrip.E, CanvasGrip.S })
+            foreach (var g in GripOrder)
             { var c = CanvasGripPoint(g); if (Math.Abs(c.X - v.X) <= 7 && Math.Abs(c.Y - v.Y) <= 7) return g; }
             return CanvasGrip.None;
         }
+
+        static readonly CanvasGrip[] GripOrder = { CanvasGrip.SE, CanvasGrip.NW, CanvasGrip.NE, CanvasGrip.SW, CanvasGrip.E, CanvasGrip.S, CanvasGrip.W, CanvasGrip.N };
+        public static IReadOnlyList<CanvasGrip> CanvasGrips => GripOrder;
+        static bool IsLeft(CanvasGrip g) => g == CanvasGrip.NW || g == CanvasGrip.W || g == CanvasGrip.SW;
+        static bool IsTop(CanvasGrip g) => g == CanvasGrip.NW || g == CanvasGrip.N || g == CanvasGrip.NE;
 
         /// <summary>Маркеры холста стоят чуть снаружи, чтобы не совпадать с маркерами картинки во весь холст.</summary>
         public Pt CanvasGripPoint(CanvasGrip g)
         {
             double w = State.W * ViewScale, h = State.H * ViewScale; const double o = 12;
-            return g == CanvasGrip.E ? new Pt(w + o, h / 2) : g == CanvasGrip.S ? new Pt(w / 2, h + o) : new Pt(w + o, h + o);
+            return new Pt(IsLeft(g) ? -o : g == CanvasGrip.N || g == CanvasGrip.S ? w / 2 : w + o, IsTop(g) ? -o : g == CanvasGrip.E || g == CanvasGrip.W ? h / 2 : h + o);
+        }
+
+        /// <summary>Пока тянут левый или верхний край, координаты предпросмотра сдвинуты относительно документа на столько пикселей.</summary>
+        public Pt CanvasShift => action != Act.Canvas || preview == null ? new Pt() :
+            new Pt(IsLeft(canvasGrip) ? Committed.W - preview.W : 0, IsTop(canvasGrip) ? Committed.H - preview.H : 0);
+
+        static CursorKind CanvasCursor(CanvasGrip g)
+        {
+            switch (g)
+            {
+                case CanvasGrip.E: case CanvasGrip.W: return CursorKind.SizeWE;
+                case CanvasGrip.N: case CanvasGrip.S: return CursorKind.SizeNS;
+                case CanvasGrip.NE: case CanvasGrip.SW: return CursorKind.SizeNESW;
+                default: return CursorKind.SizeNWSE;
+            }
         }
 
         public CursorKind CursorAt(Pt p)
         {
             var g = active != Grip.None && Busy ? active : Grip.None;
-            if (action == Act.Canvas) return canvasGrip == CanvasGrip.E ? CursorKind.SizeWE : canvasGrip == CanvasGrip.S ? CursorKind.SizeNS : CursorKind.SizeNWSE;
+            if (action == Act.Canvas) return CanvasCursor(canvasGrip);
             if (action == Act.None)
             {
                 g = HitActive(p);
-                if (g == Grip.None)
-                    switch (HitCanvasGrip(p))
-                    {
-                        case CanvasGrip.E: return CursorKind.SizeWE;
-                        case CanvasGrip.S: return CursorKind.SizeNS;
-                        case CanvasGrip.SE: return CursorKind.SizeNWSE;
-                    }
+                if (g == Grip.None) { var c = HitCanvasGrip(p); if (c != CanvasGrip.None) return CanvasCursor(c); }
             }
             switch (g)
             {
@@ -276,7 +317,7 @@ namespace Paintix.Core
             {
                 case Tool.Cursor: return HitObject(p) != null ? CursorKind.Move : CursorKind.Arrow;
                 case Tool.Text: return CursorKind.Text;
-                case Tool.Pencil: case Tool.Eraser: return CursorKind.Brush;
+                case Tool.Pencil: case Tool.Eraser: case Tool.SquareEraser: return CursorKind.Brush;
                 case Tool.Picker: return CursorKind.Picker;
                 default: return CursorKind.Cross;
             }
@@ -292,7 +333,7 @@ namespace Paintix.Core
         public void MouseDown(Pt p, bool shift)
         {
             if (Busy) Cancel();
-            down = last = p; moved = false; active = Grip.None; history.BreakSeries();
+            down = last = p; moved = false; active = Grip.None; doc.History.BreakSeries();
 
             if (tool == Tool.Picker) { PickColor(p); SetTool(toolBeforePicker); return; }
 
@@ -325,7 +366,7 @@ namespace Paintix.Core
                     else if (State.Canvas.Contains(p))
                         EditText?.Invoke(TextStyle with { Id = DocObject.NewId(), Text = "", Color = Color, AutoWidth = true, Place = new Rc(Math.Floor(p.X), Math.Max(0, Math.Floor(p.Y - TextStyle.Size * 0.65)), 4, TextStyle.Size * 1.35) }, true);
                     break;
-                case Tool.Pencil: case Tool.Eraser: BeginStroke(p); break;
+                case Tool.Pencil: case Tool.Eraser: case Tool.SquareEraser: BeginStroke(BrushCenter(p)); break;
                 default: SelectedId = 0; action = Act.Shape; original = null; Raise(); break;
             }
         }
@@ -361,14 +402,18 @@ namespace Paintix.Core
                     preview = s.Replace(active == Grip.PointA ? l with { A = q } : l with { B = q }); break;
                 }
                 case Act.Canvas:
-                    preview = s.ResizeCanvas(canvasGrip == CanvasGrip.S ? s.W : s.W + d.X, canvasGrip == CanvasGrip.E ? s.H : s.H + d.Y); break;
+                {
+                    var g = canvasGrip; bool left = IsLeft(g), top = IsTop(g);
+                    preview = s.ResizeCanvasFrom(g == CanvasGrip.N || g == CanvasGrip.S ? s.W : s.W + (left ? -d.X : d.X),
+                        g == CanvasGrip.E || g == CanvasGrip.W ? s.H : s.H + (top ? -d.Y : d.Y), left, top); break;
+                }
                 case Act.Marquee:
                 {
                     var r = Rules.DragRect(down, p, shift, s.W, s.H);
                     Marquee = r.IsEmpty ? null : new Region(r, tool == Tool.SelectEllipse); break;
                 }
                 case Act.Shape: UpdateShape(p, shift); break;
-                case Act.Stroke: ContinueStroke(p); break;
+                case Act.Stroke: ContinueStroke(BrushCenter(p)); break;
             }
             Raise();
         }
@@ -461,6 +506,14 @@ namespace Paintix.Core
         Pt ClampPoint(Pt p) => new Pt(Num.Clamp(p.X, 0, Committed.W), Num.Clamp(p.Y, 0, Committed.H));
 
         // ---- карандаш и ластик ----
+        /// <summary>Квадратный ластик ложится ровно по пикселям, чтобы край стёртого был чётким.</summary>
+        public Pt BrushCenter(Pt p)
+        {
+            if (tool != Tool.SquareEraser) return p;
+            double r = EraserSize / 2;
+            return new Pt(Num.Round(p.X - r) + r, Num.Round(p.Y - r) + r);
+        }
+
         void BeginStroke(Pt p)
         {
             action = Act.Stroke; strokeBase = Committed; stroke = null; strokePrev = p; strokeBackground = false; strokeTarget = NoTarget;
@@ -468,7 +521,8 @@ namespace Paintix.Core
             {
                 var s = strokeBase; var ink = s.Top as ImageObject;
                 var canvas = new Rc(0, 0, s.W, s.H);
-                if (ink != null && ink.Ink)
+                // Слой, часть которого скрыта за холстом, не трогаем: иначе скрытое пропадёт.
+                if (ink != null && ink.Ink && canvas.Contains(ink.Bounds))
                     ink = ink with { Pixels = ink.Pixels.Crop((int)-ink.Place.X, (int)-ink.Place.Y, s.W, s.H), Place = canvas };
                 else ink = new ImageObject { Ink = true, Pixels = Raster.Empty(s.W, s.H), Place = canvas };
                 strokeBase = s.Find(ink.Id) == null ? s.Add(ink) : s.Replace(ink);
@@ -480,7 +534,7 @@ namespace Paintix.Core
 
         void ContinueStroke(Pt p)
         {
-            if (stroke == null && tool == Tool.Eraser) FindEraserTarget(strokePrev, p);
+            if (stroke == null && IsEraser) FindEraserTarget(strokePrev, p);
             if (stroke != null)
             {
                 if (strokeBackground)
@@ -505,9 +559,15 @@ namespace Paintix.Core
         /// </summary>
         void FindEraserTarget(Pt from, Pt to)
         {
-            double r = EraserSize / 2; var s = strokeBase;
+            double r = EraserSize / 2; bool square = tool == Tool.SquareEraser;
             // Слой ищем ближе к центру кисти: по краям от прошлого прохода остаётся полупрозрачная кромка.
-            double core = r * 0.6;
+            // У квадратного смотрим и на углы, если в середине ничего нет: им подчищают мелочи.
+            if (!FindTargetUnder(from, to, r, r * 0.6, square) && square && r > 1) FindTargetUnder(from, to, r, r - 0.5, true);
+        }
+
+        bool FindTargetUnder(Pt from, Pt to, double r, double core, bool square)
+        {
+            var s = strokeBase;
             int n = Math.Max(1, (int)((to - from).Length / Math.Max(1, r / 2)));
             for (int i = 0; i <= n; i++)
             {
@@ -515,23 +575,24 @@ namespace Paintix.Core
                 for (int k = s.Objects.Count - 1; k >= 0; k--)
                 {
                     var o = s.Objects[k];
-                    if (!HitInk(o, p, core)) continue;
+                    if (!HitInk(o, p, core, square)) continue;
                     if (o is TextObject t)
                     {
                         var mask = t.Mask ?? Raster.Solid((int)Math.Ceiling(t.Place.W), (int)Math.Ceiling(t.Place.H), 0xFFFFFFFF);
-                        stroke = new StrokeSession(mask, r, true, 0);
+                        stroke = new StrokeSession(mask, r, true, 0, square);
                     }
                     else
                     {
                         var m = o as ImageObject;
                         if (m == null) { m = ToImage(o); strokeBase = s.Replace(m); }
-                        stroke = new StrokeSession(m.Pixels, r * m.Pixels.Width / m.Place.W, true, 0);
+                        stroke = new StrokeSession(m.Pixels, r * m.Pixels.Width / m.Place.W, true, 0, square);
                     }
-                    strokeTarget = o.Id; strokePrev = p; return;
+                    strokeTarget = o.Id; strokePrev = p; return true;
                 }
-                if (s.Background != null && s.Background.AnyInCircle(p.X, p.Y, core))
-                { strokeBackground = true; stroke = new StrokeSession(s.Background, r, true, 0); strokePrev = p; return; }
+                if (s.Background != null && s.Background.AnyUnder(p.X, p.Y, core, square))
+                { strokeBackground = true; stroke = new StrokeSession(s.Background, r, true, 0, square); strokePrev = p; return true; }
             }
+            return false;
         }
 
         ImageObject ToImage(DocObject o)
@@ -544,7 +605,7 @@ namespace Paintix.Core
         {
             stroke = null;
             if (result == null) return;
-            if (tool == Tool.Eraser && !strokeBackground && IsGone(result.Find(strokeTarget))) result = result.Remove(strokeTarget);
+            if (IsEraser && !strokeBackground && IsGone(result.Find(strokeTarget))) result = result.Remove(strokeTarget);
             Push(result);
         }
 
@@ -566,8 +627,8 @@ namespace Paintix.Core
         }
 
         // ---- команды ----
-        public void Undo() { Cancel(); history.Undo(); AfterJump(); }
-        public void Redo() { Cancel(); history.Redo(); AfterJump(); }
+        public void Undo() { Cancel(); doc.History.Undo(); AfterJump(); }
+        public void Redo() { Cancel(); doc.History.Redo(); AfterJump(); }
         void AfterJump() { if (State.Find(SelectedId) == null) SelectedId = 0; Marquee = null; Raise(); }
 
         /// <summary>Вставка картинки. Если она больше холста, холст растёт под неё; меньше — холст не меняется.</summary>

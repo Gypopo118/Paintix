@@ -152,7 +152,35 @@ namespace Paintix.Core
 
         public bool IsBlank => ContentBounds.IsEmpty;
 
-        public bool AnyInCircle(double cx, double cy, double radius)
+        /// <summary>
+        /// Граница видимого: отрезки (x0, y0, x1, y1) по краям пикселей, соседние объединены.
+        /// null — отрезков больше max, контур слишком сложный.
+        /// </summary>
+        public List<int[]> Outline(int max)
+        {
+            var list = new List<int[]>();
+            bool In(int x, int y) => Alpha(x, y) > 8;
+            var c = ContentBounds; if (c.IsEmpty) return list;
+            int x0 = (int)c.X, y0 = (int)c.Y, x1 = (int)c.Right, y1 = (int)c.Bottom;
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0, from = -1; x <= x1; x++)
+                {
+                    bool edge = x < x1 && In(x, y) != In(x, y - 1);
+                    if (edge && from < 0) from = x;
+                    if (!edge && from >= 0) { list.Add(new[] { from, y, x, y }); from = -1; if (list.Count > max) return null; }
+                }
+            for (int x = x0; x <= x1; x++)
+                for (int y = y0, from = -1; y <= y1; y++)
+                {
+                    bool edge = y < y1 && In(x, y) != In(x - 1, y);
+                    if (edge && from < 0) from = y;
+                    if (!edge && from >= 0) { list.Add(new[] { x, from, x, y }); from = -1; if (list.Count > max) return null; }
+                }
+            return list;
+        }
+
+        /// <summary>Есть ли видимое под кистью: круглой или квадратной со стороной 2 * radius.</summary>
+        public bool AnyUnder(double cx, double cy, double radius, bool square = false)
         {
             int x0 = Math.Max(0, (int)Math.Floor(cx - radius)), x1 = Math.Min(Width - 1, (int)Math.Floor(cx + radius));
             int y0 = Math.Max(0, (int)Math.Floor(cy - radius)), y1 = Math.Min(Height - 1, (int)Math.Floor(cy + radius));
@@ -161,7 +189,7 @@ namespace Paintix.Core
                 for (int x = x0; x <= x1; x++)
                 {
                     double dx = x + 0.5 - cx, dy = y + 0.5 - cy;
-                    if (dx * dx + dy * dy <= r2 && Alpha(x, y) > 8) return true;
+                    if ((square || dx * dx + dy * dy <= r2) && Alpha(x, y) > 8) return true;
                 }
             return false;
         }
@@ -305,20 +333,21 @@ namespace Paintix.Core
     }
 
     /// <summary>
-    /// Один штрих карандаша или ластика. Соседние отрезки штриха объединяются,
+    /// Один штрих карандаша или ластика, круглый или квадратный. Соседние отрезки штриха объединяются,
     /// поэтому на стыках нет утолщений и ряби.
     /// </summary>
     public sealed class StrokeSession
     {
         readonly Raster start;
         readonly double radius;
-        readonly bool erase;
+        readonly bool erase, square;
         readonly byte cb, cg, cr;
         readonly Dictionary<int, byte[]> coverage = new Dictionary<int, byte[]>();
         public Raster Current { get; private set; }
 
-        public StrokeSession(Raster start, double radius, bool erase, uint color)
+        public StrokeSession(Raster start, double radius, bool erase, uint color, bool square = false)
         {
+            this.square = square;
             this.start = Current = start;
             this.radius = Math.Max(0.5, radius);
             this.erase = erase;
@@ -346,9 +375,15 @@ namespace Paintix.Core
                         for (int x = Math.Max(x0, tx * T); x <= Math.Min(x1, tx * T + T - 1); x++)
                         {
                             double px = x + 0.5 - a.X, py = y + 0.5 - a.Y;
-                            double u = len2 > 0 ? Num.Clamp((px * dx + py * dy) / len2, 0, 1) : 0;
-                            px -= u * dx; py -= u * dy;
-                            double c = radius + 0.5 - Math.Sqrt(px * px + py * py);
+                            double dist;
+                            if (square) dist = SquareDistance(px, py, dx, dy);
+                            else
+                            {
+                                double u = len2 > 0 ? Num.Clamp((px * dx + py * dy) / len2, 0, 1) : 0;
+                                px -= u * dx; py -= u * dy;
+                                dist = Math.Sqrt(px * px + py * py);
+                            }
+                            double c = radius + 0.5 - dist;
                             if (c <= 0) continue;
                             byte v = c >= 1 ? (byte)255 : (byte)(c * 255);
                             if (cov == null) coverage[idx] = cov = new byte[T * T];
@@ -358,6 +393,20 @@ namespace Paintix.Core
                     if (touched) changed[idx] = Apply(src, cov);
                 }
             if (changed.Count > 0) Current = Current.WithTiles(changed);
+        }
+
+        /// <summary>Наименьшее по отрезку значение max(|x|, |y|): так квадратная кисть заметает след без зазоров.</summary>
+        static double SquareDistance(double px, double py, double dx, double dy)
+        {
+            double best = Math.Max(Math.Abs(px), Math.Abs(py));
+            void Try(double num, double den)
+            {
+                if (den == 0) return;
+                double u = Num.Clamp(num / den, 0, 1);
+                best = Math.Min(best, Math.Max(Math.Abs(px - u * dx), Math.Abs(py - u * dy)));
+            }
+            Try(1, 1); Try(px, dx); Try(py, dy); Try(px - py, dx - dy); Try(px + py, dx + dy);
+            return best;
         }
 
         byte[] Apply(byte[] src, byte[] cov)

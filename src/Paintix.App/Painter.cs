@@ -120,12 +120,54 @@ namespace Paintix
                     dc.DrawLine(new Pen(Solid(l.Color), l.Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, new Point(l.A.X, l.A.Y), new Point(l.B.X, l.B.Y));
                     break;
                 case LineObject a:
-                {
-                    var p = ArrowShape.Outline(a.A, a.B, a.Thickness); var g = new StreamGeometry();
-                    using (var c = g.Open()) { c.BeginFigure(new Point(p[0].X, p[0].Y), true, true); c.PolyLineTo(p.Skip(1).Select(q => new Point(q.X, q.Y)).ToList(), true, true); }
-                    g.Freeze(); dc.DrawGeometry(Solid(a.Color), null, g); break;
-                }
+                    dc.DrawGeometry(Solid(a.Color), null, Polygon(ArrowShape.Outline(a.A, a.B, a.Thickness))); break;
             }
+        }
+
+        // ---- контуры того, что осталось за холстом ----
+        readonly ConditionalWeakTable<Raster, Geometry> outlines = new ConditionalWeakTable<Raster, Geometry>();
+
+        /// <summary>Контур объекта в пикселях холста.</summary>
+        public Geometry Outline(DocObject o)
+        {
+            switch (o)
+            {
+                case BoxObject b when b.Kind == BoxKind.Ellipse: return new EllipseGeometry(R(b.Place));
+                case BoxObject b when b.Kind == BoxKind.RoundRect: return new RectangleGeometry(R(b.Place), b.CornerRadius, b.CornerRadius);
+                case LineObject l when !l.Arrow:
+                    return new LineGeometry(new Point(l.A.X, l.A.Y), new Point(l.B.X, l.B.Y)).GetWidenedPathGeometry(new Pen(Brushes.Black, l.Thickness) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }).GetOutlinedPathGeometry();
+                case LineObject a: return Polygon(ArrowShape.Outline(a.A, a.B, a.Thickness));
+                case TextObject t:
+                {
+                    var g = Format(t, Math.Max(1, t.BoxW - 2 * TextPad)).BuildGeometry(new Point(TextPad, 0));
+                    return new GeometryGroup { Children = { g }, Transform = new MatrixTransform(TextMatrix(t)) };
+                }
+                case ImageObject m:
+                {
+                    Geometry g;
+                    if (!outlines.TryGetValue(m.Pixels, out g)) outlines.Add(m.Pixels, g = Trace(m.Pixels));
+                    var k = Matrix.Identity; k.Scale(m.Place.W / m.Pixels.Width, m.Place.H / m.Pixels.Height); k.Translate(m.Place.X, m.Place.Y);
+                    return new GeometryGroup { Children = { g }, Transform = new MatrixTransform(k) };
+                }
+                default: return new RectangleGeometry(R(o.Bounds));
+            }
+        }
+
+        static Geometry Polygon(Pt[] p)
+        {
+            var g = new StreamGeometry();
+            using (var c = g.Open()) { c.BeginFigure(new Point(p[0].X, p[0].Y), true, true); c.PolyLineTo(p.Skip(1).Select(q => new Point(q.X, q.Y)).ToList(), true, true); }
+            g.Freeze(); return g;
+        }
+
+        /// <summary>Картинка обводится по видимым пикселям; слишком сложная — просто рамкой.</summary>
+        static Geometry Trace(Raster r)
+        {
+            var lines = r.HasTransparency ? r.Outline(20000) : null;
+            if (lines == null) { var b = new RectangleGeometry(R(r.ContentBounds)); b.Freeze(); return b; }
+            var g = new StreamGeometry();
+            using (var c = g.Open()) foreach (var l in lines) { c.BeginFigure(new Point(l[0], l[1]), false, false); c.LineTo(new Point(l[2], l[3]), true, false); }
+            g.Freeze(); return g;
         }
 
         // ---- текст ----
@@ -213,6 +255,14 @@ namespace Paintix
         {
             r = r.RoundOut();
             return Render((int)Math.Max(1, r.W), (int)Math.Max(1, r.H), dc => { dc.PushTransform(new TranslateTransform(-r.X, -r.Y)); Draw(dc, s, 1); dc.Pop(); });
+        }
+        /// <summary>Превью для вкладки: картинка закрывает w x h целиком, лишнее по краям обрезано.</summary>
+        public ImageSource Thumbnail(DocState s, int w, int h)
+        {
+            double k = Math.Max((double)w / s.W, (double)h / s.H);
+            var b = Render(w, h, dc =>
+            { dc.PushTransform(new MatrixTransform(k, 0, 0, k, (w - s.W * k) / 2, (h - s.H * k) / 2)); Draw(dc, s, k, 0, true); dc.Pop(); });
+            b.Freeze(); return b;
         }
         public Raster Flatten(DocState s, Rc r) => ToRaster(FlattenBitmap(s, r));
     }

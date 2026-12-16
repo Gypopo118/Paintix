@@ -10,6 +10,9 @@ using Paintix.Core;
 
 namespace Paintix
 {
+    /// <summary>Масштаб и прокрутка: у каждой вкладки свои.</summary>
+    sealed class ViewState { public double Zoom, X, Y; }
+
     /// <summary>Рабочая область: холст, линейки, прокрутка, масштаб, ввод текста.</summary>
     sealed class Workspace : Grid
     {
@@ -17,7 +20,7 @@ namespace Paintix
         const double Gap = 36;
 
         readonly Editor ed; readonly Painter painter;
-        readonly Page page; readonly Overlay overlay; readonly Ruler top, left;
+        readonly Page page; readonly Ghosts ghosts; readonly Overlay overlay; readonly Ruler top, left;
         readonly ScrollBar vbar = new ScrollBar(), hbar = new ScrollBar { Orientation = Orientation.Horizontal };
         readonly Canvas textLayer = new Canvas { ClipToBounds = true };
         readonly Border corner = new Border();
@@ -25,7 +28,11 @@ namespace Paintix
 
         TextBox box; TextObject editing;
         double dpi = 1; bool panning; Point panStart; double panX, panY;
-        internal Point Origin; internal Pt Pointer; internal bool PointerInside;
+        Point baseOrigin;                                 // без учёта сдвига при растягивании холста влево и вверх
+        internal Point Origin => new Point(baseOrigin.X + ed.CanvasShift.X * Scale, baseOrigin.Y + ed.CanvasShift.Y * Scale);
+        internal Point BaseOrigin => baseOrigin;
+        internal double Dpi => dpi;
+        internal Pt Pointer; internal bool PointerInside;
         internal bool ShowGrid;
 
         public double Zoom { get; private set; } = 1;
@@ -45,8 +52,8 @@ namespace Paintix
             SetResourceReference(BackgroundProperty, "Work"); UseLayoutRounding = true;
             foreach (var w in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto })
             { ColumnDefinitions.Add(new ColumnDefinition { Width = w }); RowDefinitions.Add(new RowDefinition { Height = w }); }
-            page = new Page(this); overlay = new Overlay(this); top = new Ruler(this, true); left = new Ruler(this, false);
-            view.Children.Add(page); view.Children.Add(overlay); view.Children.Add(textLayer);
+            page = new Page(this); ghosts = new Ghosts(this); overlay = new Overlay(this); top = new Ruler(this, true); left = new Ruler(this, false);
+            view.Children.Add(page); view.Children.Add(ghosts); view.Children.Add(overlay); view.Children.Add(textLayer);
             corner.SetResourceReference(Border.BackgroundProperty, "Panel");
             Put(corner, 0, 0); Put(top, 0, 1); Put(left, 1, 0); Put(view, 1, 1); Put(vbar, 1, 2); Put(hbar, 2, 1);
 
@@ -73,9 +80,9 @@ namespace Paintix
         void Relayout()
         {
             double vw = view.ActualWidth, vh = view.ActualHeight; if (vw <= 0 || vh <= 0) return;
-            Origin = new Point(Place(hbar, ed.State.W * Scale, vw), Place(vbar, ed.State.H * Scale, vh));
+            baseOrigin = new Point(Place(hbar, ed.State.W * Scale, vw), Place(vbar, ed.State.H * Scale, vh));
             ed.ViewScale = Scale;
-            ed.ViewOrigin = new Pt(Math.Max(0, -Origin.X / Scale), Math.Max(0, -Origin.Y / Scale));
+            ed.ViewOrigin = new Pt(Math.Max(0, -baseOrigin.X / Scale), Math.Max(0, -baseOrigin.Y / Scale));
             Redraw(); ViewChanged?.Invoke();
         }
 
@@ -89,9 +96,9 @@ namespace Paintix
         }
         double Snap(double v) => Math.Round(v * dpi) / dpi;
 
-        void Redraw() { page.InvalidateVisual(); overlay.InvalidateVisual(); top.InvalidateVisual(); left.InvalidateVisual(); PlaceText(); }
+        void Redraw() { page.InvalidateVisual(); ghosts.InvalidateVisual(); overlay.InvalidateVisual(); top.InvalidateVisual(); left.InvalidateVisual(); PlaceText(); }
 
-        internal Pt ToCanvas(Point p) => new Pt((p.X - Origin.X) / Scale, (p.Y - Origin.Y) / Scale);
+        internal Pt ToCanvas(Point p) => new Pt((p.X - baseOrigin.X) / Scale, (p.Y - baseOrigin.Y) / Scale);
         internal Point ToView(Pt p) => new Point(p.X * Scale + Origin.X, p.Y * Scale + Origin.Y);
 
         public void SetZoom(double z, Point? at = null)
@@ -99,9 +106,15 @@ namespace Paintix
             var p = at ?? new Point(view.ActualWidth / 2, view.ActualHeight / 2);
             var c = ToCanvas(p);
             Zoom = Num.Clamp(z, MinZoom, MaxZoom);
+            ScrollTo(Gap + c.X * Scale - p.X, Gap + c.Y * Scale - p.Y);
+        }
+
+        public ViewState SaveView() => new ViewState { Zoom = Zoom, X = hbar.Value, Y = vbar.Value };
+        public void RestoreView(ViewState v) { Zoom = v.Zoom; ScrollTo(v.X, v.Y); }
+        void ScrollTo(double x, double y)
+        {
             hbar.Maximum = vbar.Maximum = double.MaxValue / 4;      // границы пересчитает Relayout
-            hbar.Value = Math.Max(0, Gap + c.X * Scale - p.X); vbar.Value = Math.Max(0, Gap + c.Y * Scale - p.Y);
-            Relayout();
+            hbar.Value = Math.Max(0, x); vbar.Value = Math.Max(0, y); Relayout();
         }
 
         static readonly double[] Steps = { 0.1, 0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8 };
@@ -158,7 +171,13 @@ namespace Paintix
             if (e.ChangedButton == MouseButton.Middle && panning) { panning = false; view.ReleaseMouseCapture(); UpdateCursor(); return; }
             if (e.ChangedButton != MouseButton.Left) return;
             Pointer = ToCanvas(e.GetPosition(view));
-            if (ed.Busy) ed.MouseUp(Pointer, Shift);
+            if (ed.Busy)
+            {
+                var at = Origin; bool shifted = ed.CanvasShift.X != 0 || ed.CanvasShift.Y != 0;
+                ed.MouseUp(Pointer, Shift);
+                if (shifted) ScrollTo(Gap - at.X, Gap - at.Y);      // картинка остаётся на том же месте экрана
+                Pointer = ToCanvas(e.GetPosition(view));
+            }
             if (view.IsMouseCaptured) view.ReleaseMouseCapture();
             UpdateCursor();
         }
@@ -266,6 +285,24 @@ namespace Paintix
         }
     }
 
+    /// <summary>Тонкие контуры объектов, часть которых осталась за краем холста.</summary>
+    sealed class Ghosts : FrameworkElement
+    {
+        readonly Workspace w;
+        static readonly Brush Ink = Painter.Solid(0xFFA2A9B1);
+        public Ghosts(Workspace w) { this.w = w; IsHitTestVisible = false; RenderOptions.SetEdgeMode(this, EdgeMode.Aliased); }
+        protected override void OnRender(DrawingContext dc)
+        {
+            var s = w.Ed.State; double k = w.Scale; var at = w.Origin;
+            var hidden = s.Objects.Where(o => o.Id != w.HiddenId && s.Overflows(o)).ToList(); if (hidden.Count == 0) return;
+            var pen = new Pen(Ink, 1 / w.Dpi);
+            dc.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)), new RectangleGeometry(new Rect(at.X, at.Y, s.W * k, s.H * k))));
+            foreach (var o in hidden)
+                dc.DrawGeometry(null, pen, new GeometryGroup { Children = { w.Painter.Outline(o) }, Transform = new MatrixTransform(k, 0, 0, k, at.X, at.Y) });
+            dc.Pop();
+        }
+    }
+
     /// <summary>Рамки, маркеры, выделение, кружок кисти.</summary>
     sealed class Overlay : FrameworkElement
     {
@@ -280,7 +317,7 @@ namespace Paintix
         protected override void OnRender(DrawingContext dc)
         {
             var ed = w.Ed;
-            foreach (var g in new[] { CanvasGrip.E, CanvasGrip.S, CanvasGrip.SE })
+            foreach (var g in Editor.CanvasGrips)
             { var p = ed.CanvasGripPoint(g); dc.DrawRectangle(Painter.Solid(0xFFA2A9B1), null, new Rect(p.X + w.Origin.X - 3.5, p.Y + w.Origin.Y - 3.5, 7, 7)); }
 
             if (w.IsEditingText) { Frame(dc, View(w.EditingText.Place)); }
@@ -293,10 +330,12 @@ namespace Paintix
             }
             else if (ed.Selected != null) DrawSelection(dc, ed.Selected);
 
-            if (w.PointerInside && (ed.Tool == Tool.Eraser || ed.Tool == Tool.Pencil) && !w.IsEditingText && ed.HitCanvasGrip(w.Pointer) == CanvasGrip.None)
+            if (w.PointerInside && (ed.IsEraser || ed.Tool == Tool.Pencil) && !w.IsEditingText && ed.HitCanvasGrip(w.Pointer) == CanvasGrip.None)
             {
-                var c = w.ToView(w.Pointer); double q = Math.Max(1.5, (ed.Tool == Tool.Eraser ? ed.EraserSize : ed.PencilSize) / 2 * w.Scale);
-                dc.DrawEllipse(null, White, c, q + 1, q + 1); dc.DrawEllipse(null, Dark, c, q, q);
+                var c = w.ToView(ed.BrushCenter(w.Pointer)); double q = Math.Max(1.5, (ed.IsEraser ? ed.EraserSize : ed.PencilSize) / 2 * w.Scale);
+                if (ed.Tool == Tool.SquareEraser)
+                { dc.DrawRectangle(null, White, new Rect(c.X - q - 1, c.Y - q - 1, 2 * q + 2, 2 * q + 2)); dc.DrawRectangle(null, Dark, new Rect(c.X - q, c.Y - q, 2 * q, 2 * q)); }
+                else { dc.DrawEllipse(null, White, c, q + 1, q + 1); dc.DrawEllipse(null, Dark, c, q, q); }
                 if (q < 4) foreach (var d in new[] { new Vector(1, 0), new Vector(-1, 0), new Vector(0, 1), new Vector(0, -1) })
                 { dc.DrawLine(new Pen(Brushes.White, 3), c + d * 6, c + d * 11); dc.DrawLine(Dark, c + d * 6, c + d * 11); }
             }
@@ -342,7 +381,7 @@ namespace Paintix
                 if (hor) dc.DrawText(t, new Point(p + 3, 1));
                 else { dc.PushTransform(new TranslateTransform(1, p - 3)); dc.PushTransform(new RotateTransform(-90)); dc.DrawText(t, new Point(0, 0)); dc.Pop(); dc.Pop(); }
             }
-            if (w.PointerInside) Line(dc, Mark, (hor ? w.Pointer.X : w.Pointer.Y) * k + o, 0, Thick);
+            if (w.PointerInside) Line(dc, Mark, hor ? w.Pointer.X * k + w.BaseOrigin.X : w.Pointer.Y * k + w.BaseOrigin.Y, 0, Thick);
         }
         void Line(DrawingContext dc, Pen p, double at, double from, double to)
         { if (hor) dc.DrawLine(p, new Point(at, from), new Point(at, to)); else dc.DrawLine(p, new Point(from, at), new Point(to, at)); }

@@ -252,6 +252,23 @@ namespace Paintix.Core
             return this with { W = nw, H = nh, Background = bg };
         }
 
+        /// <summary>Меняет размер холста с указанных сторон. При сдвиге левого или верхнего края картинка относительно объектов не двигается.</summary>
+        public DocState ResizeCanvasFrom(double w, double h, bool left, bool top)
+        {
+            int nw = Side(w), nh = Side(h), dx = left ? nw - W : 0, dy = top ? nh - H : 0;
+            if (dx == 0 && dy == 0) return ResizeCanvas(nw, nh);
+            var bg = Background;
+            if (bg != null) bg = bg.Crop(-dx, -dy, Math.Max(1, Math.Min(nw, bg.Width + dx)), Math.Max(1, Math.Min(nh, bg.Height + dy)));
+            return this with { W = nw, H = nh, Background = bg, Objects = Objects.Select(o => o.Offset(dx, dy)).ToArray() };
+        }
+
+        /// <summary>Часть объекта скрыта за краем холста. У линии важны концы: толщина у самого края не считается.</summary>
+        public bool Overflows(DocObject o)
+        {
+            var b = o is LineObject l ? Rc.FromPoints(l.A, l.B) : o.Bounds; const double e = 0.5;
+            return b.X < -e || b.Y < -e || b.Right > W + e || b.Bottom > H + e;
+        }
+
         /// <summary>Холст растёт, если объект в него не помещается. Уменьшаться сам не может.</summary>
         public DocState GrowTo(double w, double h) =>
             w <= W && h <= H ? this : this with { W = Side(Math.Max(W, w)), H = Side(Math.Max(H, h)) };
@@ -291,6 +308,17 @@ namespace Paintix.Core
                 Objects = Objects.Select(o => o.ScaleAll((double)nw / W, (double)nh / H)).ToArray()
             };
         }
+    }
+
+    /// <summary>Открытый документ: содержимое, история отмены, выбранный объект. Инструменты и цвета общие, они в Editor.</summary>
+    public sealed class Document
+    {
+        internal readonly History History;
+        internal DocState Saved;
+        internal int SelectedId;
+        public Document(DocState s) { History = new History(s); Saved = s; }
+        public DocState State => History.Current;
+        public bool IsDirty => !ReferenceEquals(Saved, History.Current);
     }
 
     /// <summary>Отмена и повтор.</summary>

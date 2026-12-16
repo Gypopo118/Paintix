@@ -9,6 +9,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Paintix.Core;
 using Path = System.IO.Path;
@@ -18,11 +19,13 @@ namespace Paintix
     sealed class MainWindow : Window
     {
         readonly Painter painter = new Painter(); readonly Editor ed; readonly Workspace work;
-        string path; double dpi = 96; bool refreshing;
+        readonly List<OpenDoc> docs = new List<OpenDoc>(); readonly DocTabs tabs = new DocTabs(); OpenDoc cur;
+        readonly DispatcherTimer thumbTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
+        bool refreshing;
 
         readonly Dictionary<Tool, ToggleButton> tools = new Dictionary<Tool, ToggleButton>();
         readonly List<(MenuItem item, Func<bool> enabled)> guarded = new List<(MenuItem, Func<bool>)>();
-        Button undo, redo, crop; Border current, status; MenuItem rulers, grid, statusItem;
+        Button undo, redo, crop; Border status; readonly Border[] colorFrames = new Border[2], colorBoxes = new Border[2]; MenuItem rulers, grid, statusItem;
         StackPanel sizePanel, textPanel; TextBlock hint, posText, selText, sizeText, fileText, sizeLabel; TextBox sizeBox; Slider slider;
         ComboBox fonts, fontSize, zoomBox; ToggleButton bold, italic, underline, strike, alignL, alignC, alignR;
 
@@ -35,7 +38,7 @@ namespace Paintix
             { 0xFF55239A, 0xFF8E44E0, 0xFFD3B6F5 }, { 0xFFA61E66, 0xFFEC4899, 0xFFF9BBD9 },
         };
 
-        public MainWindow()
+        public MainWindow(string startFile)
         {
             ed = new Editor(painter); work = new Workspace(ed, painter);
             Width = 1240; Height = 820; MinWidth = 820; MinHeight = 520; FontFamily = new FontFamily("Segoe UI"); FontSize = 12.5;
@@ -58,7 +61,10 @@ namespace Paintix
             PreviewMouseDown += (s, e) => { if ((Keyboard.Modifiers & ModifierKeys.Alt) != 0) altUsed = true; };
             DragOver += (s, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
             Drop += OnDropFiles; Closing += OnClosing;
-            Loaded += (s, e) => { NewDocument(); work.FocusView(); };
+            Loaded += (s, e) => { if (startFile == null || !OpenFile(startFile)) NewDocument(); work.FocusView(); };
+            tabs.Picked += d => { ShowDoc(d); work.FocusView(); }; tabs.CloseAsked += CloseDoc;
+            tabs.Moved += (d, i) => { docs.Remove(d); docs.Insert(i, d); };
+            thumbTimer.Tick += (s, e) => { if (!ed.Busy) { thumbTimer.Stop(); RefreshThumb(); tabs.Sync(docs, cur); } };
         }
         bool altUsed; string sizeOwner;
 
@@ -80,7 +86,7 @@ namespace Paintix
         UIElement TopRow()
         {
             var menu = new Menu { Background = Brushes.Transparent, VerticalAlignment = VerticalAlignment.Center };
-            var file = Sub("_Файл", Item("Создать", "Ctrl+N", () => { if (AskSave()) NewDocument(); }), Item("Открыть...", "Ctrl+O", Open), Item("Сохранить", "Ctrl+S", () => Save()),
+            var file = Sub("_Файл", Item("Создать", "Ctrl+N", NewDocument), Item("Открыть...", "Ctrl+O", Open), Item("Сохранить", "Ctrl+S", () => Save()),
                 Item("Сохранить как...", "Ctrl+Shift+S", () => SaveAs()), new Separator(), Item("Печать...", "Ctrl+P", Print), Item("Свойства...", "", Properties), new Separator(), Item("Выход", "Alt+F4", Close));
             var edit = Sub("_Правка", Item("Отменить", "Ctrl+Z", ed.Undo, () => ed.CanUndo), Item("Повторить", "Ctrl+Y", ed.Redo, () => ed.CanRedo), new Separator(),
                 Item("Вырезать", "Ctrl+X", Cut, () => ed.HasSelection), Item("Копировать", "Ctrl+C", Copy, () => ed.HasSelection), Item("Вставить", "Ctrl+V", Paste, ClipStore.CanPaste), Item("Удалить", "Delete", ed.Delete, () => ed.HasSelection),
@@ -94,7 +100,9 @@ namespace Paintix
             var row = new DockPanel { Margin = new Thickness(6, 3, 10, 3), LastChildFill = false };
             Dock(row, menu, System.Windows.Controls.Dock.Left);
             redo = IconButton(Icons.Redo, "Повторить (Ctrl+Y)", ed.Redo); undo = IconButton(Icons.Undo, "Отменить (Ctrl+Z)", ed.Undo);
-            Dock(row, redo, System.Windows.Controls.Dock.Right); Dock(row, undo, System.Windows.Controls.Dock.Right);
+            undo.Margin = new Thickness(10, 0, 0, 0); undo.Height = redo.Height = 26;
+            ToolTipService.SetShowOnDisabled(undo, true); ToolTipService.SetShowOnDisabled(redo, true);
+            Dock(row, undo, System.Windows.Controls.Dock.Left); Dock(row, redo, System.Windows.Controls.Dock.Left);
             return row;
         }
 
@@ -142,19 +150,32 @@ namespace Paintix
             crop = IconButton(Icons.Crop, "Обрезать холст по выделению или по краям выбранной картинки", ed.Crop);
             p.Children.Add(Group("Изображение", crop, IconButton(Icons.Resize, "Изменить размер", Resize), IconButton(Icons.RotateLeft, "Повернуть влево", () => ed.Rotate(3)), IconButton(Icons.RotateRight, "Повернуть вправо", () => ed.Rotate(1)),
                 IconButton(Icons.FlipH, "Отразить по горизонтали", () => ed.Flip(true)), IconButton(Icons.FlipV, "Отразить по вертикали", () => ed.Flip(false))));
-            p.Children.Add(Group("Инструменты", ToolButton(Tool.Pencil, Icons.Pencil, "Карандаш"), ToolButton(Tool.Eraser, Icons.Eraser, "Ластик: стирает верхний слой, открывая нижний"),
-                ToolButton(Tool.Text, Icons.Text, "Текст"), ToolButton(Tool.Picker, Icons.Picker, "Пипетка: взять цвет с холста (или Alt + щелчок)")));
+            p.Children.Add(Group("Инструменты", ToolButton(Tool.Pencil, Icons.Pencil, "Карандаш"), ToolButton(Tool.SquareEraser, Icons.SquareEraser, "Квадратный ластик: стирает верхний слой, открывая нижний"),
+                ToolButton(Tool.Picker, Icons.Picker, "Пипетка: взять цвет с холста (или Alt + щелчок)"), ToolButton(Tool.Eraser, Icons.RoundEraser, "Круглый ластик: стирает верхний слой, открывая нижний")));
             p.Children.Add(Group("Фигуры", ToolButton(Tool.Line, Icons.Line, "Прямая линия (Shift — ровно по 45°)"), ToolButton(Tool.Arrow, Icons.Arrow, "Стрелка"), ToolButton(Tool.Rect, Icons.Rect, "Прямоугольник"),
-                ToolButton(Tool.RoundRect, Icons.RoundRect, "Прямоугольник со скруглёнными углами"), ToolButton(Tool.Ellipse, Icons.Ellipse, "Овал (Shift — круг)")));
+                ToolButton(Tool.RoundRect, Icons.RoundRect, "Прямоугольник со скруглёнными углами"), ToolButton(Tool.Ellipse, Icons.Ellipse, "Овал (Shift — круг)"), ToolButton(Tool.Text, Icons.Text, "Текст")));
             p.Children.Add(Colors());
-            return Res(new Border { Child = p, BorderThickness = new Thickness(0, 1, 0, 1) }, Border.BorderBrushProperty, "Line");
+            var band = new DockPanel(); Dock(band, p, System.Windows.Controls.Dock.Left); band.Children.Add(tabs);
+            return Res(new Border { Child = band, BorderThickness = new Thickness(0, 1, 0, 1) }, Border.BorderBrushProperty, "Line");
         }
 
         UIElement Colors()
         {
             var p = new StackPanel { Orientation = Orientation.Horizontal };
-            current = Res(new Border { Width = 40, Height = 40, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2), Margin = new Thickness(0, 0, 10, 0), ToolTip = "Текущий цвет", VerticalAlignment = VerticalAlignment.Center }, Border.BorderBrushProperty, "Muted");
-            p.Children.Add(current);
+            var pair = new StackPanel { Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            for (int i = 0; i < 2; i++)
+            {
+                int n = i;
+                colorBoxes[i] = new Border { CornerRadius = new CornerRadius(3), BorderThickness = new Thickness(1), BorderBrush = Painter.Solid(0x55FFFFFF) };
+                colorFrames[i] = new Border
+                {
+                    Width = 31, Height = 31, CornerRadius = new CornerRadius(6), BorderThickness = new Thickness(2), Padding = new Thickness(2), Background = Brushes.Transparent, Cursor = Cursors.Hand,
+                    Child = colorBoxes[i], ToolTip = "Быстрый цвет: щёлкните, чтобы рисовать им. Палитра меняет цвет в выделенном квадрате"
+                };
+                colorFrames[i].MouseLeftButtonDown += (s, e) => { ActivateColor(n); e.Handled = true; };
+                pair.Children.Add(colorFrames[i]);
+            }
+            p.Children.Add(pair);
             var g = new UniformGrid { Rows = 3, Columns = Palette.GetLength(0), VerticalAlignment = VerticalAlignment.Center };
             for (int r = 0; r < 3; r++) for (int c = 0; c < Palette.GetLength(0); c++)
             {
@@ -170,6 +191,12 @@ namespace Paintix
             return Labeled("Цвет", p);
         }
 
+        void ActivateColor(int i)
+        {
+            if (work.IsEditingText) ed.ClearSelection();
+            ed.ActivateColor(i); if (work.IsEditingText) work.Restyle(t => t with { Color = ed.Color });
+            work.FocusView(); Refresh();
+        }
         void SetColor(uint c) { if (work.IsEditingText) { ed.ClearSelection(); ed.SetColor(c); work.Restyle(t => t with { Color = c }); } else ed.SetColor(c); work.FocusView(); Refresh(); }
 
         // ================= строка настроек =================
@@ -258,19 +285,28 @@ namespace Paintix
             {
                 foreach (var p in tools) p.Value.IsChecked = p.Key == ed.Tool;
                 undo.IsEnabled = ed.CanUndo; redo.IsEnabled = ed.CanRedo; crop.IsEnabled = ed.CanCrop;
-                current.Background = Painter.Solid(ed.Color);
+                for (int i = 0; i < 2; i++)
+                {
+                    colorBoxes[i].Background = Painter.Solid(ed.ColorAt(i));
+                    if (i == ed.ActiveColor) Res(colorFrames[i], Border.BorderBrushProperty, "Accent"); else colorFrames[i].BorderBrush = Brushes.Transparent;
+                }
                 Title = (ed.IsDirty ? "*" : "") + DocName + " — Paintix";
+                if (cur != null)
+                {
+                    fileText.Text = cur.FileSize; tabs.Sync(docs, cur);
+                    if (cur.ThumbState != ed.State && !thumbTimer.IsEnabled) thumbTimer.Start();
+                }
 
                 bool text = work.IsEditingText || ed.Selected is TextObject || ed.Tool == Tool.Text;
-                bool size = !text && (ed.Selected is BoxObject || ed.Selected is LineObject || ed.Tool == Tool.Pencil || ed.Tool == Tool.Eraser || ed.Tool >= Tool.Line);
+                bool size = !text && (ed.Selected is BoxObject || ed.Selected is LineObject || ed.Tool == Tool.Pencil || ed.IsEraser || ed.Tool >= Tool.Line);
                 textPanel.Visibility = text ? Visibility.Visible : Visibility.Collapsed; sizePanel.Visibility = size ? Visibility.Visible : Visibility.Collapsed;
                 hint.Visibility = text || size ? Visibility.Collapsed : Visibility.Visible;
                 if (size)
                 {
-                    slider.Maximum = ed.Tool == Tool.Eraser ? 200 : 50; slider.Value = ed.ActiveSize;
+                    slider.Maximum = ed.IsEraser ? 200 : 50; slider.Value = ed.ActiveSize;
                     string owner = ed.Tool + "/" + ed.SelectedId;
                     if (!sizeBox.IsKeyboardFocused || owner != sizeOwner) sizeBox.Text = ed.ActiveSize.ToString("0.#");
-                    sizeOwner = owner; sizeLabel.Text = ed.Tool == Tool.Eraser ? "Размер ластика" : "Толщина";
+                    sizeOwner = owner; sizeLabel.Text = ed.IsEraser ? "Размер ластика" : "Толщина";
                 }
                 else if (text)
                 {
@@ -342,20 +378,50 @@ namespace Paintix
         }
         void Properties()
         {
-            var d = new PropertiesDialog(this, ed.State, path, dpi); if (d.ShowDialog() != true) return;
+            var d = new PropertiesDialog(this, ed.State, cur.Path, cur.Dpi); if (d.ShowDialog() != true) return;
             if (d.W != ed.State.W || d.H != ed.State.H || d.Transparent != ed.State.Transparent) ed.SetCanvas(d.W, d.H, d.Transparent);
             Settings.Set("w", ed.State.W); Settings.Set("h", ed.State.H); Settings.Save();
         }
-        void Print() => new PrintDialogEx(this, painter.FlattenBitmap(ed.State with { Transparent = false }, ed.State.Canvas), dpi, DocName).ShowDialog();
+        void Print() => new PrintDialogEx(this, painter.FlattenBitmap(ed.State with { Transparent = false }, ed.State.Canvas), cur.Dpi, DocName).ShowDialog();
 
         // ================= файлы =================
-        string DocName => path == null ? "Безымянный" : Path.GetFileName(path);
+        string DocName => cur?.Name ?? "Безымянный";
 
         void NewDocument()
         {
-            path = null; dpi = 96; fileText.Text = "";
-            ed.Reset(new DocState { W = Num.Clamp(Settings.Int("w", 1280), 1, Raster.MaxSide), H = Num.Clamp(Settings.Int("h", 720), 1, Raster.MaxSide) });
-            work.ZoomToFit(true);
+            var d = new OpenDoc { Doc = new Document(new DocState { W = Num.Clamp(Settings.Int("w", 1280), 1, Raster.MaxSide), H = Num.Clamp(Settings.Int("h", 720), 1, Raster.MaxSide) }) };
+            for (int n = 2; docs.Any(x => x.Path == null && x.Untitled == d.Untitled); n++) d.Untitled = "Безымянный " + n;
+            AddDoc(d);
+        }
+
+        /// <summary>Новый документ встаёт последней вкладкой и сразу открывается.</summary>
+        void AddDoc(OpenDoc d) { work.CommitText(); docs.Add(d); ShowDoc(d); ed.ResetColors(); }
+
+        void ShowDoc(OpenDoc d)
+        {
+            if (d == cur) return;
+            work.CommitText();
+            if (cur != null && docs.Contains(cur)) { cur.View = work.SaveView(); RefreshThumb(); }
+            thumbTimer.Stop(); cur = d; ed.Show(d.Doc);
+            if (d.View == null) work.ZoomToFit(true); else work.RestoreView(d.View);
+            RefreshThumb(); Refresh();
+        }
+
+        void RefreshThumb()
+        {
+            if (cur == null || cur.ThumbState == ed.State) return;
+            cur.Thumb = painter.Thumbnail(ed.State, 256, 128); cur.ThumbState = ed.State;
+        }
+
+        void CloseDoc(OpenDoc d)
+        {
+            var back = cur; work.CommitText();
+            if (d.Doc.IsDirty) { ShowDoc(d); if (!AskSave()) return; }
+            int i = docs.IndexOf(d); docs.RemoveAt(i);
+            if (docs.Count == 0) NewDocument();             // окно без документа не бывает
+            else if (back != d) ShowDoc(back);
+            else ShowDoc(docs[Math.Min(i, docs.Count - 1)]);
+            Refresh(); work.FocusView();
         }
 
         bool AskSave()
@@ -366,27 +432,29 @@ namespace Paintix
 
         void Open()
         {
-            if (!AskSave()) return;
             var d = new OpenFileDialog { Filter = Files.OpenFilter }; if (d.ShowDialog(this) == true) OpenFile(d.FileName);
         }
 
-        public void OpenFile(string file)
+        bool OpenFile(string file)
         {
             try
             {
-                var r = Files.Load(file, out dpi); path = Path.GetFullPath(file);
-                ed.Reset(new DocState { W = r.Width, H = r.Height, Background = r, Transparent = r.HasTransparency });
-                fileText.Text = Bytes(new FileInfo(file).Length); work.ZoomToFit(true); Refresh();
+                string full = Path.GetFullPath(file);
+                var same = docs.FirstOrDefault(x => string.Equals(x.Path, full, StringComparison.OrdinalIgnoreCase));
+                if (same != null) { ShowDoc(same); return true; }      // две вкладки одного файла затирали бы друг друга
+                var r = Files.Load(full, out var dpi);
+                AddDoc(new OpenDoc { Path = full, Dpi = dpi, FileSize = Bytes(new FileInfo(full).Length), Doc = new Document(new DocState { W = r.Width, H = r.Height, Background = r, Transparent = r.HasTransparency }) });
+                return true;
             }
             catch (Exception e) when (e is IOException || e is NotSupportedException || e is UnauthorizedAccessException || e is InvalidOperationException || e is FormatException || e is ArgumentException)
-            { Dialogs.Error(this, "Не удалось открыть файл", e is NotSupportedException || e is FormatException ? "Этот формат не поддерживается или файл повреждён." : e.Message); }
+            { Dialogs.Error(this, "Не удалось открыть файл", e is NotSupportedException || e is FormatException ? "Этот формат не поддерживается или файл повреждён." : e.Message); return false; }
         }
 
-        bool Save() { work.CommitText(); return path != null && Files.CanSaveAs(path) ? Write(path) : SaveAs(); }
+        bool Save() { work.CommitText(); return cur.Path != null && Files.CanSaveAs(cur.Path) ? Write(cur.Path) : SaveAs(); }
 
         bool SaveAs()
         {
-            work.CommitText();
+            work.CommitText(); string path = cur.Path;
             var d = new SaveFileDialog { Filter = Files.SaveFilter, AddExtension = true, DefaultExt = ".png", FileName = path == null ? "Рисунок" : Path.GetFileNameWithoutExtension(path) };
             if (path != null) { d.InitialDirectory = Path.GetDirectoryName(path); var x = Path.GetExtension(path).ToLowerInvariant(); d.FilterIndex = x.StartsWith(".j") ? 2 : x == ".bmp" ? 3 : 1; }
             if (d.ShowDialog(this) != true) return false;
@@ -396,9 +464,9 @@ namespace Paintix
 
         bool Write(string file)
         {
-            try { Files.Save(painter, ed.State, file, dpi); }
+            try { Files.Save(painter, ed.State, file, cur.Dpi); }
             catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is NotSupportedException) { Dialogs.Error(this, "Не удалось сохранить", e.Message); return false; }
-            path = file; fileText.Text = Bytes(new FileInfo(file).Length); ed.MarkSaved(); Refresh(); return true;
+            cur.Path = file; cur.FileSize = Bytes(new FileInfo(file).Length); ed.MarkSaved(); Refresh(); return true;
         }
 
         void OnDropFiles(object s, DragEventArgs e)
@@ -411,7 +479,11 @@ namespace Paintix
             if (ed.State.W != w || ed.State.H != h) work.ZoomToFit(true);
         }
 
-        void OnClosing(object s, CancelEventArgs e) { if (!AskSave()) e.Cancel = true; }
+        void OnClosing(object s, CancelEventArgs e)
+        {
+            work.CommitText();
+            foreach (var d in docs.Where(x => x.Doc.IsDirty).ToList()) { ShowDoc(d); if (!AskSave()) { e.Cancel = true; return; } }
+        }
 
         // ================= клавиатура =================
         void OnKey(object s, KeyEventArgs e)
@@ -429,7 +501,7 @@ namespace Paintix
             if (ctrl && !alt)
                 switch (e.Key)
                 {
-                    case Key.N: run = () => { if (AskSave()) NewDocument(); }; break;
+                    case Key.N: run = NewDocument; break;
                     case Key.O: run = Open; break;
                     case Key.S: run = () => { if (shift) SaveAs(); else Save(); }; break;
                     case Key.P: run = Print; break;

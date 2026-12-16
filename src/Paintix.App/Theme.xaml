@@ -42,6 +42,24 @@
     <Setter Property="Focusable" Value="False"/>
   </Style>
 
+  <!-- Крестик на превью: виден на картинке любого цвета -->
+  <Style x:Key="TabClose" TargetType="Button">
+    <Setter Property="Width" Value="17"/><Setter Property="Height" Value="17"/>
+    <Setter Property="Focusable" Value="False"/>
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="Button">
+          <Border x:Name="B" Background="#D92A2D31" BorderBrush="#66FFFFFF" BorderThickness="1" CornerRadius="4">
+            <Path Data="M0,0 L7,7 M7,0 L0,7" Stroke="White" StrokeThickness="1.4" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="B" Property="Background" Value="#FFC93A3A"/></Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+
   <Style x:Key="IconToggle" TargetType="ToggleButton">
     <Setter Property="Width" Value="32"/><Setter Property="Height" Value="31"/>
     <Setter Property="Focusable" Value="False"/>
