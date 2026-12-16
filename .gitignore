@@ -2,3 +2,4 @@ bin/
 obj/
 *.user
 /Paintix.exe
+/Paintix-*.exe

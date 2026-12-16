@@ -25,7 +25,7 @@ namespace Paintix
     /// <summary>Полоса вкладок с превью: переключение, закрытие, перестановка мышью.</summary>
     sealed class DocTabs : DockPanel
     {
-        const double MaxTab = 128, MinTab = 84, Gap = 4;
+        const double MaxTab = 128, MinTab = 102, Gap = 4;
 
         sealed class Tab
         {
@@ -51,7 +51,7 @@ namespace Paintix
             scroll.Content = strip; Children.Add(scroll);
             SizeChanged += (s, e) => Arrange();
             scroll.ScrollChanged += (s, e) => RefreshArrows();
-            PreviewMouseWheel += (s, e) => { scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - Math.Sign(e.Delta) * step); e.Handled = true; };
+            PreviewMouseWheel += (s, e) => { scroll.ScrollToHorizontalOffset(scroll.HorizontalOffset - e.Delta / 120.0 * step); e.Handled = true; };
             strip.MouseLeftButtonDown += OnDown; strip.MouseMove += OnDrag;
             strip.MouseLeftButtonUp += (s, e) => Release(); strip.LostMouseCapture += (s, e) => Release();
         }
