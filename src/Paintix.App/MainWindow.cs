@@ -20,7 +20,7 @@ namespace Paintix
     sealed class MainWindow : Window
     {
         readonly Painter painter = new Painter(); readonly Editor ed; readonly Workspace work;
-        readonly List<OpenDoc> docs = new List<OpenDoc>(); readonly DocTabs tabs = new DocTabs(); OpenDoc cur;
+        readonly List<OpenDoc> docs = new List<OpenDoc>(); readonly DocTabs tabs = new DocTabs(); OpenDoc cur; readonly LayersPanel layers;
         readonly DispatcherTimer thumbTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         bool refreshing;
         readonly Queue<string[]> inbox = new Queue<string[]>(); bool closed;      // файлы от других запусков; под lock (inbox)
@@ -43,7 +43,7 @@ namespace Paintix
 
         public MainWindow(string[] startFiles)
         {
-            ed = new Editor(painter); work = new Workspace(ed, painter);
+            ed = new Editor(painter); work = new Workspace(ed, painter); layers = new LayersPanel(painter);
             Width = 1240; Height = 820; MinWidth = 820; MinHeight = 520; FontFamily = new FontFamily("Segoe UI"); FontSize = 12.5;
             WindowStartupLocation = WindowStartupLocation.CenterScreen; UseLayoutRounding = true; AllowDrop = true;
             SetResourceReference(BackgroundProperty, "Panel"); SetResourceReference(ForegroundProperty, "Ink");
@@ -52,7 +52,9 @@ namespace Paintix
             var root = new DockPanel();
             Dock(root, TopRow(), System.Windows.Controls.Dock.Top); Dock(root, ToolBand(), System.Windows.Controls.Dock.Top);
             Dock(root, Options(), System.Windows.Controls.Dock.Top); Dock(root, status = StatusRow(), System.Windows.Controls.Dock.Bottom);
+            Dock(root, layers, System.Windows.Controls.Dock.Right);
             root.Children.Add(work); Content = root;
+            layers.SetOpen(Settings.Bool("layers", true), false);
 
             work.Rulers = rulers.IsChecked = Settings.Bool("rulers", true);
             work.GridLines = grid.IsChecked = Settings.Bool("grid", false);
@@ -68,6 +70,8 @@ namespace Paintix
             Loaded += (s, e) => { foreach (var f in startFiles) OpenFile(f); if (docs.Count == 0) NewDocument(); work.FocusView(); };
             tabs.Picked += d => { ShowDoc(d); work.FocusView(); }; tabs.CloseAsked += CloseDoc;
             tabs.Moved += (d, i) => { docs.Remove(d); docs.Insert(i, d); };
+            layers.Picked += PickLayer; layers.MergeAsked += MergeLayers;
+            layers.OpenChanged += v => { Settings.Set("layers", v); Settings.Save(); work.FocusView(); };
             inboxTimer.Tick += (s, e) => TakeInbox();
             thumbTimer.Tick += (s, e) => { if (!ed.Busy) { thumbTimer.Stop(); RefreshThumb(); tabs.Sync(docs, cur); } };
         }
@@ -327,7 +331,7 @@ namespace Paintix
                 selText.Text = b.IsEmpty ? "" : $"Выделено: {b.W:0} × {b.H:0}"; sizeText.Text = $"Холст: {ed.State.W} × {ed.State.H}";
                 string z = (work.Zoom * 100).ToString("0") + "%"; if (!zoomBox.Items.Contains(z)) { if (zoomBox.Items.Count > 12) zoomBox.Items.RemoveAt(12); zoomBox.Items.Add(z); }
                 zoomBox.SelectedItem = z;
-                if (!ed.Busy) painter.Trim(ed.State);
+                if (!ed.Busy) { painter.Trim(ed.State); if (cur != null) layers.Sync(cur.Doc, ed.State, ed.SelectedId); }
             }
             finally { refreshing = false; }
             RefreshPointer();
@@ -461,6 +465,22 @@ namespace Paintix
             RefreshThumb(); Refresh();
         }
 
+        /// <summary>Щелчок по слою выбирает его объект на холсте; щелчок по фону снимает выбор.</summary>
+        void PickLayer(int id)
+        {
+            work.CommitText();
+            if (id == 0) ed.ClearSelection();
+            else { if (ed.Tool != Tool.Cursor) ed.Tool = Tool.Cursor; ed.Select(id); }
+            Refresh(); work.FocusView();
+        }
+
+        void MergeLayers(int[] ids)
+        {
+            work.CommitText();
+            if (!ed.CanMerge(ids)) return;
+            ed.Merge(ids); layers.ClearChecks(); Refresh(); work.FocusView();
+        }
+
         void RefreshThumb()
         {
             if (cur == null || cur.ThumbState == ed.State) return;
@@ -471,7 +491,7 @@ namespace Paintix
         {
             var back = cur; work.CommitText();
             if (d.Doc.IsDirty) { ShowDoc(d); if (!AskSave()) return; }
-            int i = docs.IndexOf(d); docs.RemoveAt(i);
+            int i = docs.IndexOf(d); docs.RemoveAt(i); layers.Forget(d.Doc);
             if (docs.Count == 0) NewDocument();             // окно без документа не бывает
             else if (back != d) ShowDoc(back);
             else ShowDoc(docs[Math.Min(i, docs.Count - 1)]);

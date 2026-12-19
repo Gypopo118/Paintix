@@ -59,6 +59,8 @@ namespace Paintix.Core
         public Rc Place { get; init; }
         /// <summary>Слой карандаша: лежит на весь холст, рамкой считается только нарисованное.</summary>
         public bool Ink { get; init; }
+        /// <summary>Получена склейкой слоёв.</summary>
+        public bool Merged { get; init; }
 
         public override Rc Bounds => Ink ? Pixels.ContentBounds.Offset(Place.X, Place.Y) : Place;
         public override DocObject Offset(double dx, double dy) => this with { Place = Place.Offset(dx, dy) };

@@ -265,5 +265,33 @@ namespace Paintix
             b.Freeze(); return b;
         }
         public Raster Flatten(DocState s, Rc r) => ToRaster(FlattenBitmap(s, r));
+
+        /// <summary>Клетка под превью слоёв: видно, где слой прозрачный.</summary>
+        public static Brush CheckerTile { get; } = MakeTile();
+        static Brush MakeTile()
+        {
+            var b = (DrawingBrush)Checker.Clone(); b.Viewport = new Rect(0, 0, 10, 10); b.Freeze(); return b;
+        }
+
+        /// <summary>Превью одного слоя: объект вписан в квадрат size x size, вокруг прозрачно.</summary>
+        public ImageSource LayerThumb(DocObject o, int size)
+        {
+            var b = o.Bounds;
+            if (b.IsEmpty || size < 1) return null;
+            double k = Math.Min(8, Math.Min(size / b.W, size / b.H));
+            double ox = (size - b.W * k) / 2 - b.X * k, oy = (size - b.H * k) / 2 - b.Y * k;
+            var bmp = Render(size, size, dc => { dc.PushTransform(new MatrixTransform(k, 0, 0, k, ox, oy)); DrawObject(dc, o, k); dc.Pop(); });
+            bmp.Freeze(); return bmp;
+        }
+
+        /// <summary>Превью фона: сам лист без объектов, вписанный в квадрат.</summary>
+        public ImageSource SheetThumb(DocState s, int size)
+        {
+            if (size < 1) return null;
+            double k = Math.Min((double)size / s.W, (double)size / s.H);
+            var sheet = s with { Objects = new DocObject[0] };
+            var bmp = Render(size, size, dc => { dc.PushTransform(new MatrixTransform(k, 0, 0, k, (size - s.W * k) / 2, (size - s.H * k) / 2)); Draw(dc, sheet, k, 0, true); dc.Pop(); });
+            bmp.Freeze(); return bmp;
+        }
     }
 }
