@@ -44,6 +44,13 @@ namespace Paintix.Core
             return rr <= x || b <= y ? new Rc(0, 0, 0, 0) : new Rc(x, y, rr - x, b - y);
         }
 
+        /// <summary>Общая рамка двух прямоугольников.</summary>
+        public Rc Union(Rc r)
+        {
+            double x = Math.Min(X, r.X), y = Math.Min(Y, r.Y);
+            return new Rc(x, y, Math.Max(Right, r.Right) - x, Math.Max(Bottom, r.Bottom) - y);
+        }
+
         /// <summary>Наименьший прямоугольник с целыми координатами, который накрывает этот.</summary>
         public Rc RoundOut()
         {

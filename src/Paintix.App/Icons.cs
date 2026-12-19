@@ -26,6 +26,11 @@ namespace Paintix
         public static readonly string[] RoundEraser = { "M3.4,9.2 A6.3,6.3 0 1 1 16,9.2 A6.3,6.3 0 1 1 3.4,9.2 Z M4,18 H16.5", "M5.25,4.75 L14.15,13.65 A6.3,6.3 0 0 1 5.25,4.75 Z" };
         public static readonly string[] Prev = { "M12.5,4 L6.5,10 L12.5,16" };
         public static readonly string[] Next = { "M7.5,4 L13.5,10 L7.5,16" };
+        // Панель слоёв: свернуть вправо и развернуть обратно, стопка листов, склейка.
+        public static readonly string[] Collapse = { "M5,4 L11,10 L5,16 M11,4 L17,10 L11,16" };
+        public static readonly string[] Expand = { "M15,4 L9,10 L15,16 M9,4 L3,10 L9,16" };
+        public static readonly string[] Layers = { "M10,3 L17.5,7 L10,11 L2.5,7 Z M2.5,10.5 L10,14.5 L17.5,10.5 M2.5,14 L10,18 L17.5,14" };
+        public static readonly string[] Merge = { "M2.5,13 L10,17 L17.5,13", "M10,3 L17.5,7.5 L10,12 L2.5,7.5 Z" };
         public static readonly string[] Picker = { "M9.6,7.6 L12.4,10.4 L6.2,16.6 L3,17.2 L3.4,13.8 Z", "M8.2,6.2 L9.4,5 L11,6.6 L13.4,4.2 A1.9,1.9 0 0 1 16,6.8 L13.6,9.2 L15.2,10.8 L14,12 Z" };
         public static readonly string[] Line = { "M3.5,16.5 L16.5,3.5" };
         public static readonly string[] Arrow = { null, "M2.6,17 L11.2,7.6 L9.2,5.6 L17.5,2.5 L14.4,10.8 L12.4,8.8 L3,17.4 Z" };

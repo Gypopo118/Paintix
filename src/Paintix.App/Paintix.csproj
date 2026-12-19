@@ -8,7 +8,7 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Paintix</AssemblyName>
     <RootNamespace>Paintix</RootNamespace>
-    <Version>0.3.2</Version>
+    <Version>0.4.0</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Product>Paintix</Product>
     <PlatformTarget>AnyCPU</PlatformTarget>

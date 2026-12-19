@@ -821,6 +821,42 @@ namespace Paintix.Core
             ReplaceGrown(n.MoveTo(b.X, b.Y));
         }
 
+        // ---- слои ----
+        /// <summary>Склеить можно два слоя и больше.</summary>
+        public bool CanMerge(ICollection<int> ids) => ids != null && Committed.Objects.Count(o => ids.Contains(o.Id)) >= 2;
+
+        /// <summary>
+        /// Склеивает отмеченные слои в одну картинку так, как они видны на холсте: верхний поверх нижнего.
+        /// Картинка встаёт на место верхнего из них. Части за краем холста сохраняются.
+        /// </summary>
+        public void Merge(IEnumerable<int> ids)
+        {
+            Cancel();
+            var set = new HashSet<int>(ids ?? new int[0]); var s = Committed;
+            var parts = s.Objects.Where(o => set.Contains(o.Id)).ToList();
+            if (parts.Count < 2) return;
+            var drawn = parts.Where(o => !o.Bounds.IsEmpty).ToList();
+            ImageObject merged = null;
+            if (drawn.Count > 0)
+            {
+                var box = drawn[0].Bounds;
+                foreach (var o in drawn.Skip(1)) box = box.Union(o.Bounds);
+                box = box.RoundOut();
+                var sheet = new DocState { W = (int)box.W, H = (int)box.H, Transparent = true, Objects = drawn.Select(o => o.Offset(-box.X, -box.Y)).ToArray() };
+                merged = new ImageObject { Pixels = renderer.Flatten(sheet, sheet.Canvas), Place = box, Merged = true };
+            }
+            var top = parts[parts.Count - 1].Id; var list = new List<DocObject>();
+            foreach (var o in s.Objects)
+            {
+                if (o.Id == top) { if (merged != null) list.Add(merged); }
+                else if (!set.Contains(o.Id)) list.Add(o);
+            }
+            Marquee = null; SelectedId = 0;
+            Push(s with { Objects = list.ToArray() });
+            if (merged != null) Activate(merged.Id);
+            Raise();
+        }
+
         public void SetCanvas(double w, double h, bool transparent) { var was = State; Push((Committed with { Transparent = transparent }).ResizeCanvas(w, h)); TellSized(was); }
         public void ToFront() { if (Selected != null) Push(State.ToFront(SelectedId)); }
         public void ToBack() { if (Selected != null) Push(State.ToBack(SelectedId)); }
