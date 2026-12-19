@@ -64,6 +64,40 @@ public class EditorTests
         Assert.Same(before, ed.State.Objects[0]);
     }
 
+    [Theory] [InlineData(Tool.SelectRect)] [InlineData(Tool.SelectEllipse)]
+    public void MarqueeGripsResizeOnlyTheArea(Tool t)
+    {
+        ed.PasteImage(Raster.Solid(200, 200, Red)); var before = ed.State.Objects[0]; ed.Tool = t;
+        Drag(50, 50, 100, 120);
+        Assert.Equal(Grip.SE, ed.HitMarquee(new Pt(100, 120)));
+        Drag(100, 120, 150, 160); Assert.Equal(new Rc(50, 50, 100, 110), ed.Marquee.Rect);
+        Drag(50, 105, 20, 105); Assert.Equal(new Rc(20, 50, 130, 110), ed.Marquee.Rect);
+        Drag(85, 50, 85, 10); Assert.Equal(new Rc(20, 10, 130, 150), ed.Marquee.Rect);
+        Assert.Equal(t == Tool.SelectEllipse, ed.Marquee.Ellipse);
+        Assert.Same(before, ed.State.Objects[0]);
+    }
+
+    [Fact] public void MarqueeGripStaysOnCanvas()
+    {
+        ed.Tool = Tool.SelectRect; Drag(50, 50, 100, 100);
+        Drag(100, 100, 5000, 5000); Assert.Equal(new Rc(50, 50, 350, 250), ed.Marquee.Rect);
+        Drag(50, 50, -500, -500); Assert.Equal(new Rc(0, 0, 400, 300), ed.Marquee.Rect);
+    }
+
+    [Fact] public void EscapeRestoresMarqueeWhileDragging()
+    {
+        ed.Tool = Tool.SelectRect; Drag(50, 50, 100, 100);
+        ed.MouseDown(new Pt(100, 100), false); ed.MouseMove(new Pt(200, 200), false);
+        Assert.Equal(new Rc(50, 50, 150, 150), ed.Marquee.Rect);
+        ed.Escape(); Assert.Equal(new Rc(50, 50, 50, 50), ed.Marquee.Rect);
+    }
+
+    [Fact] public void MarqueeGripCopiesNewArea()
+    {
+        ed.PasteImage(Raster.Solid(100, 100, Red)); ed.Tool = Tool.SelectRect; Drag(0, 0, 40, 40);
+        Drag(40, 40, 60, 80); Assert.Equal((60, 80), (ed.CopyPixels().Width, ed.CopyPixels().Height));
+    }
+
     // ---- пропорции ----
     [Fact] public void PictureNeverDeforms()
     {

@@ -254,11 +254,30 @@ namespace Paintix.Core
 
         Grip HitActiveObject(Pt p)
         {
+            var mg = HitMarquee(p);
+            if (mg != Grip.None) return mg;
             if (tool == Tool.Cursor) return HitSelected(p);
             if (!IsShapeTool(tool) || Selected == null) return Grip.None;
             var g = HitSelected(p);
             return g == Grip.Move && !HitVisible(Selected, p, 4 / ViewScale) ? Grip.None : g;
         }
+
+        /// <summary>Маркер рамки выделения под курсором. Середина рамки не считается: там начинается новое выделение.</summary>
+        public Grip HitMarquee(Pt p)
+        {
+            if (Marquee == null || !(tool == Tool.SelectRect || tool == Tool.SelectEllipse)) return Grip.None;
+            var box = ToView(Marquee.Rect); var v = new Pt(p.X * ViewScale, p.Y * ViewScale);
+            Grip best = Grip.None; double bestD = Rules.GripReach;
+            foreach (var g in MarqueeGrips)
+            {
+                if (!Rules.HasGrip(box, g)) continue;
+                double d = (Rules.GripPoint(box, g) - v).Length;
+                if (d <= bestD) { bestD = d; best = g; }
+            }
+            return best;
+        }
+
+        static readonly Grip[] MarqueeGrips = { Grip.SE, Grip.NW, Grip.NE, Grip.SW, Grip.E, Grip.S, Grip.W, Grip.N };
 
         int IndexOf(int id) { for (int i = 0; i < State.Objects.Count; i++) if (State.Objects[i].Id == id) return i; return -1; }
 
@@ -334,9 +353,9 @@ namespace Paintix.Core
         }
 
         // ---- мышь ----
-        enum Act { None, Move, Resize, Point, Canvas, Marquee, Shape, Stroke }
+        enum Act { None, Move, Resize, Point, Canvas, Marquee, MarqueeSize, Shape, Stroke }
         Act action; Grip active; CanvasGrip canvasGrip;
-        Pt down, last; DocObject original; bool moved, wasSelected;
+        Pt down, last; DocObject original; bool moved, wasSelected; Region marqueeBefore;
         StrokeSession stroke; int strokeTarget; DocState strokeBase; Pt strokePrev; bool strokeBackground;
         const int NoTarget = -1;
 
@@ -346,6 +365,10 @@ namespace Paintix.Core
             down = last = p; moved = false; active = Grip.None; doc.History.BreakSeries();
 
             if (tool == Tool.Picker) { PickColor(p); SetTool(toolBeforePicker); return; }
+
+            // Рамка выделения меняет только саму область: картинка под ней остаётся как есть.
+            var mg = HitMarquee(p);
+            if (mg != Grip.None) { marqueeBefore = Marquee; active = mg; action = Act.MarqueeSize; Raise(); return; }
 
             var hot = HitActive(p);
             if (tool == Tool.Cursor || hot != Grip.None)
@@ -422,6 +445,12 @@ namespace Paintix.Core
                     var r = Rules.DragRect(down, p, shift, s.W, s.H);
                     Marquee = r.IsEmpty ? null : new Region(r, tool == Tool.SelectEllipse); break;
                 }
+                case Act.MarqueeSize:
+                {
+                    var r = Rules.ResizeFree(marqueeBefore.Rect, active, d, shift, s.W, s.H).Intersect(s.Canvas);
+                    if (!r.IsEmpty) Marquee = new Region(r, marqueeBefore.Ellipse);
+                    break;
+                }
                 case Act.Shape: UpdateShape(p, shift); break;
                 case Act.Stroke: ContinueStroke(BrushCenter(p)); break;
             }
@@ -449,7 +478,7 @@ namespace Paintix.Core
                     if (moved && result != null) Push(result);
                     else if (!moved && wasSelected && original is TextObject t) EditText?.Invoke(t, false);
                     break;
-                case Act.Marquee: case Act.None: break;
+                case Act.Marquee: case Act.MarqueeSize: case Act.None: break;
                 default: if (moved && result != null) Push(result); break;
             }
             active = Grip.None; stroke = null; Raise();
@@ -461,6 +490,7 @@ namespace Paintix.Core
         public bool Cancel()
         {
             if (!Busy) return false;
+            if (action == Act.MarqueeSize) Marquee = marqueeBefore;
             action = Act.None; preview = null; stroke = null; active = Grip.None; Raise(); return true;
         }
 

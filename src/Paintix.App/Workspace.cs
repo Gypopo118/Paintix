@@ -330,6 +330,15 @@ namespace Paintix
                 foreach (var pen in new[] { White, Dash })
                     if (ed.Marquee.Ellipse) dc.DrawEllipse(null, pen, new Point(r.X + r.Width / 2, r.Y + r.Height / 2), r.Width / 2, r.Height / 2);
                     else dc.DrawRectangle(null, pen, r);
+                if (ed.Tool == Tool.SelectRect || ed.Tool == Tool.SelectEllipse)
+                {
+                    var box = ed.ToView(ed.Marquee.Rect);
+                    foreach (var g in new[] { Grip.NW, Grip.N, Grip.NE, Grip.E, Grip.SE, Grip.S, Grip.SW, Grip.W })
+                    {
+                        if (!Rules.HasGrip(box, g)) continue;
+                        var p = Rules.GripPoint(box, g); Dot(dc, new Point(p.X + w.Origin.X, p.Y + w.Origin.Y));
+                    }
+                }
             }
             else if (ed.Selected != null) DrawSelection(dc, ed.Selected);
 
