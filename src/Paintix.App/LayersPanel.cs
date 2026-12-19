@@ -17,7 +17,7 @@ namespace Paintix
     /// </summary>
     sealed class LayersPanel : Border
     {
-        const double OpenWidth = 236, ClosedWidth = 58, Thumb = 40, SmallThumb = 36;
+        const double OpenWidth = 252, ClosedWidth = 58, Thumb = 40, SmallThumb = 36;
 
         sealed class Row
         {
@@ -62,7 +62,8 @@ namespace Paintix
             all = TextButton(null, "Выделить все", "Отметить галочками все слои", false);
             all.Click += (s, e) => ToggleAll();
             var buttons = new Grid { Margin = new Thickness(8, 2, 8, 4) };
-            buttons.ColumnDefinitions.Add(new ColumnDefinition()); buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) }); buttons.ColumnDefinitions.Add(new ColumnDefinition());
+            // «Склеить слои» длиннее и важнее: ей больше места.
+            buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(3, GridUnitType.Star) }); buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) }); buttons.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
             Grid.SetColumn(all, 2); buttons.Children.Add(merge); buttons.Children.Add(all);
             hint = new TextBlock { FontSize = 11, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(10, 0, 10, 6) };
             hint.SetResourceReference(TextBlock.ForegroundProperty, "Muted");
