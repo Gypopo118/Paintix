@@ -112,6 +112,8 @@ namespace Paintix
             Dock(row, menu, System.Windows.Controls.Dock.Left);
             redo = IconButton(Icons.Redo, "Повторить (Ctrl+Y)", ed.Redo); undo = IconButton(Icons.Undo, "Отменить (Ctrl+Z)", ed.Undo);
             undo.Margin = new Thickness(10, 0, 0, 0); undo.Height = redo.Height = 26;
+            // Кнопка ниже обычной: с общим отступом 4 значок 20 x 20 в неё не помещается и срезается снизу.
+            undo.Padding = redo.Padding = new Thickness(4, 1, 4, 1);
             ToolTipService.SetShowOnDisabled(undo, true); ToolTipService.SetShowOnDisabled(redo, true);
             Dock(row, undo, System.Windows.Controls.Dock.Left); Dock(row, redo, System.Windows.Controls.Dock.Left);
             return row;
