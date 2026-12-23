@@ -70,7 +70,8 @@ namespace Paintix
             Loaded += (s, e) => { foreach (var f in startFiles) OpenFile(f); if (docs.Count == 0) NewDocument(); work.FocusView(); };
             tabs.Picked += d => { ShowDoc(d); work.FocusView(); }; tabs.CloseAsked += CloseDoc;
             tabs.Moved += (d, i) => { docs.Remove(d); docs.Insert(i, d); };
-            layers.Picked += PickLayer; layers.MergeAsked += MergeLayers;
+            layers.Picked += PickLayer; layers.MergeAsked += MergeLayers; layers.DeleteAsked += DeleteLayer;
+            layers.MoveAsked += (id, i) => { work.CommitText(); ed.MoveLayer(id, i); Refresh(); work.FocusView(); };
             layers.OpenChanged += v => { Settings.Set("layers", v); Settings.Save(); work.FocusView(); };
             inboxTimer.Tick += (s, e) => TakeInbox();
             thumbTimer.Tick += (s, e) => { if (!ed.Busy) { thumbTimer.Stop(); RefreshThumb(); tabs.Sync(docs, cur); } };
@@ -471,6 +472,14 @@ namespace Paintix
             work.CommitText();
             if (id == 0) ed.ClearSelection();
             else { if (ed.Tool != Tool.Cursor) ed.Tool = Tool.Cursor; ed.Select(id); }
+            Refresh(); work.FocusView();
+        }
+
+        void DeleteLayer(int id)
+        {
+            work.CommitText();
+            var o = ed.State.Find(id); if (o == null) return;
+            if (Dialogs.Ask(this, "Удалить слой", $"Слой {Layers.Name(o)} будет удалён с холста.\n\nВернуть его можно командой «Отменить» (Ctrl+Z).", "Удалить")) ed.RemoveLayer(id);
             Refresh(); work.FocusView();
         }
 

@@ -21,7 +21,7 @@ namespace Paintix
 
         sealed class Row
         {
-            public DocObject Obj; public Border Root, Pic, Box; public Path Tick; public TextBlock Name, Info; public Image Image;
+            public DocObject Obj; public Border Root, Pic, Box; public Path Tick; public TextBlock Name, Info; public Image Image; public Button Trash;
         }
 
         readonly Painter painter;
@@ -37,6 +37,14 @@ namespace Paintix
 
         public event Action<int> Picked;          // 0 — фон: снять выбор
         public event Action<int[]> MergeAsked;
+        public event Action<int> DeleteAsked;
+        /// <summary>Слой перетащили: id и новое место в списке объектов (0 — самый нижний).</summary>
+        public event Action<int, int> MoveAsked;
+
+        // перетаскивание строки
+        readonly Canvas overlay = new Canvas { IsHitTestVisible = false };
+        readonly Border dropLine = new Border { Height = 3, CornerRadius = new CornerRadius(1.5), Visibility = Visibility.Collapsed };
+        Row held; Point pressAt; bool dragging; int dropSlot;
         public event Action<bool> OpenChanged;
 
         public LayersPanel(Painter painter)
@@ -73,7 +81,12 @@ namespace Paintix
             var sep = new Border { Height = 1, Margin = new Thickness(0, 0, 0, 0) }; sep.SetResourceReference(Border.BackgroundProperty, "Line");
             var bottom = new StackPanel(); bottom.Children.Add(sep); bottom.Children.Add(background.Root);
 
-            scroll.Content = list;
+            dropLine.SetResourceReference(Border.BackgroundProperty, "Accent");
+            overlay.Children.Add(dropLine);
+            var stack = new Grid(); stack.Children.Add(list); stack.Children.Add(overlay);
+            scroll.Content = stack;
+            list.MouseMove += OnDrag; list.MouseLeftButtonUp += (s, e) => DropHeld(); list.LostMouseCapture += (s, e) => EndDrag();
+            PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape && held != null) { held = null; EndDrag(); e.Handled = true; } };
             var body = new DockPanel();
             DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(actions, Dock.Top); DockPanel.SetDock(bottom, Dock.Bottom);
             body.Children.Add(head); body.Children.Add(actions); body.Children.Add(bottom); body.Children.Add(scroll);
@@ -205,11 +218,27 @@ namespace Paintix
 
             var line = new DockPanel();
             DockPanel.SetDock(r.Box, Dock.Left); DockPanel.SetDock(r.Pic, Dock.Left);
-            line.Children.Add(r.Box); line.Children.Add(r.Pic); line.Children.Add(text);
+            line.Children.Add(r.Box); line.Children.Add(r.Pic);
+            if (o != null)
+            {
+                r.Trash = new Button { Content = Icons.Make(Icons.Trash, 16), ToolTip = "Удалить слой", Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
+                r.Trash.SetResourceReference(StyleProperty, "IconButton"); r.Trash.Width = 26; r.Trash.Height = 26;
+                r.Trash.SetResourceReference(Control.ForegroundProperty, "Muted");
+                r.Trash.MouseEnter += (s, e) => r.Trash.SetResourceReference(Control.ForegroundProperty, "Ink");
+                r.Trash.MouseLeave += (s, e) => r.Trash.SetResourceReference(Control.ForegroundProperty, "Muted");
+                r.Trash.Click += (s, e) => DeleteAsked?.Invoke(r.Obj.Id);
+                DockPanel.SetDock(r.Trash, Dock.Right); line.Children.Add(r.Trash);
+            }
+            line.Children.Add(text);
             r.Root = new Border { Child = line, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Margin = new Thickness(4, 1, 4, 1), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            r.Root.MouseEnter += (s, e) => { if (!IsSelected(r)) r.Root.SetResourceReference(Border.BackgroundProperty, "Hover"); };
-            r.Root.MouseLeave += (s, e) => Mark(r, IsSelected(r));
-            r.Root.MouseLeftButtonDown += (s, e) => { e.Handled = true; Picked?.Invoke(r.Obj?.Id ?? 0); };
+            r.Root.MouseEnter += (s, e) => { if (held != null) return; if (!IsSelected(r)) r.Root.SetResourceReference(Border.BackgroundProperty, "Hover"); ShowTrash(r, true); };
+            r.Root.MouseLeave += (s, e) => { if (held != null) return; Mark(r, IsSelected(r)); ShowTrash(r, false); };
+            r.Root.MouseLeftButtonDown += (s, e) =>
+            {
+                e.Handled = true; Picked?.Invoke(r.Obj?.Id ?? 0);
+                if (r.Obj == null || !list.Children.Contains(r.Root)) return;
+                held = r; pressAt = e.GetPosition(list); dragging = false; list.CaptureMouse();
+            };
             if (o != null) Fill(r, o);
             Shape(r);
             return r;
@@ -246,6 +275,57 @@ namespace Paintix
             r.Box.Visibility = full && r.Obj != null ? Visibility.Visible : full ? Visibility.Hidden : Visibility.Collapsed;
             r.Root.Padding = full ? new Thickness(6, 4, 6, 4) : new Thickness(3);
             r.Root.HorizontalAlignment = full ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        }
+
+        void ShowTrash(Row r, bool on)
+        {
+            if (r.Trash != null) r.Trash.Visibility = on && open ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        // ---- перетаскивание ----
+        void OnDrag(object sender, MouseEventArgs e)
+        {
+            if (held == null) return;
+            var p = e.GetPosition(list);
+            if (!dragging)
+            {
+                if (Math.Abs(p.Y - pressAt.Y) < 5) return;
+                dragging = true; held.Root.Opacity = 0.45; ShowTrash(held, false); list.Cursor = Cursors.SizeNS;
+            }
+            // место вставки: сколько строк выше середины под курсором
+            var kids = list.Children.Cast<FrameworkElement>().ToList();
+            int slot = kids.Count(k => p.Y > k.TranslatePoint(new Point(), list).Y + k.ActualHeight / 2);
+            // полоска ложится в зазор между строками
+            double y = slot < kids.Count ? kids[slot].TranslatePoint(new Point(), list).Y - 1
+                : kids.Count == 0 ? 0 : kids[kids.Count - 1].TranslatePoint(new Point(), list).Y + kids[kids.Count - 1].ActualHeight + 1;
+            dropSlot = slot;
+            int from = kids.IndexOf(held.Root);
+            bool same = slot == from || slot == from + 1;
+            dropLine.Visibility = same ? Visibility.Collapsed : Visibility.Visible;
+            dropLine.Width = Math.Max(0, list.ActualWidth - 12); Canvas.SetLeft(dropLine, 6); Canvas.SetTop(dropLine, Math.Max(0, y - 1.5));
+            // у края список прокручивается сам
+            double at = e.GetPosition(scroll).Y;
+            if (at < 16) scroll.ScrollToVerticalOffset(scroll.VerticalOffset - 8);
+            else if (at > scroll.ActualHeight - 16) scroll.ScrollToVerticalOffset(scroll.VerticalOffset + 8);
+        }
+
+        void DropHeld()
+        {
+            var r = held; bool moved = dragging; int slot = dropSlot;
+            held = null; EndDrag();
+            if (r == null || !moved || shown == null) return;
+            int n = list.Children.Count, from = list.Children.IndexOf(r.Root);
+            if (from < 0 || slot == from || slot == from + 1) return;
+            int to = slot > from ? slot - 1 : slot;          // место в списке сверху вниз
+            MoveAsked?.Invoke(r.Obj.Id, n - 1 - to);
+        }
+
+        void EndDrag()
+        {
+            dropLine.Visibility = Visibility.Collapsed; list.Cursor = null;
+            foreach (var r in rows.Values) { r.Root.Opacity = 1; if (!r.Root.IsMouseOver) { Mark(r, IsSelected(r)); ShowTrash(r, false); } }
+            dragging = false;
+            if (list.IsMouseCaptured) list.ReleaseMouseCapture();
         }
 
         static void Box(Row r, bool on)
