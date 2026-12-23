@@ -575,6 +575,7 @@ namespace Paintix
         {
             bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0, shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0, alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
             bool typing = Keyboard.FocusedElement is TextBox;
+            if (e.Key == Key.Escape && layers.CancelDrag()) { e.Handled = true; return; }
             if (e.Key == Key.Escape)
             {
                 if (work.IsEditingText) { work.CommitText(); e.Handled = true; }

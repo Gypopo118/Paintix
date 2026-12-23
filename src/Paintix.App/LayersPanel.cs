@@ -85,8 +85,8 @@ namespace Paintix
             overlay.Children.Add(dropLine);
             var stack = new Grid(); stack.Children.Add(list); stack.Children.Add(overlay);
             scroll.Content = stack;
-            list.MouseMove += OnDrag; list.MouseLeftButtonUp += (s, e) => DropHeld(); list.LostMouseCapture += (s, e) => EndDrag();
-            PreviewKeyDown += (s, e) => { if (e.Key == Key.Escape && held != null) { held = null; EndDrag(); e.Handled = true; } };
+            list.MouseMove += OnDrag; list.MouseLeftButtonUp += (s, e) => DropHeld(); list.LostMouseCapture += (s, e) => { held = null; EndDrag(); };
+
             var body = new DockPanel();
             DockPanel.SetDock(head, Dock.Top); DockPanel.SetDock(actions, Dock.Top); DockPanel.SetDock(bottom, Dock.Bottom);
             body.Children.Add(head); body.Children.Add(actions); body.Children.Add(bottom); body.Children.Add(scroll);
@@ -275,6 +275,13 @@ namespace Paintix
             r.Box.Visibility = full && r.Obj != null ? Visibility.Visible : full ? Visibility.Hidden : Visibility.Collapsed;
             r.Root.Padding = full ? new Thickness(6, 4, 6, 4) : new Thickness(3);
             r.Root.HorizontalAlignment = full ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
+        }
+
+        /// <summary>Esc во время перетаскивания: слой остаётся на месте. Фокус клавиатуры при этом на холсте, поэтому зовёт окно.</summary>
+        public bool CancelDrag()
+        {
+            if (held == null) return false;
+            held = null; EndDrag(); return true;
         }
 
         void ShowTrash(Row r, bool on)
