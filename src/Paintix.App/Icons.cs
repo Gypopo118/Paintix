@@ -32,6 +32,8 @@ namespace Paintix
         public static readonly string[] Collapse = { "M5,4 L11,10 L5,16 M11,4 L17,10 L11,16" };
         public static readonly string[] Expand = { "M15,4 L9,10 L15,16 M9,4 L3,10 L9,16" };
         public static readonly string[] Layers = { "M10,3 L17.5,7 L10,11 L2.5,7 Z M2.5,10.5 L10,14.5 L17.5,10.5 M2.5,14 L10,18 L17.5,14" };
+        public static readonly string[] Eye = { "M2,10 C4.5,5.5 7,4.5 10,4.5 C13,4.5 15.5,5.5 18,10 C15.5,14.5 13,15.5 10,15.5 C7,15.5 4.5,14.5 2,10 Z M7.6,10 A2.4,2.4 0 1 1 12.4,10 A2.4,2.4 0 1 1 7.6,10 Z" };
+        public static readonly string[] EyeOff = { "M2,10 C4.5,5.5 7,4.5 10,4.5 C13,4.5 15.5,5.5 18,10 C15.5,14.5 13,15.5 10,15.5 C7,15.5 4.5,14.5 2,10 Z M7.6,10 A2.4,2.4 0 1 1 12.4,10 A2.4,2.4 0 1 1 7.6,10 Z M3.5,16.5 L16.5,3.5" };
         public static readonly string[] Trash = { "M3.5,5.5 H16.5 M8,5.5 V3.5 H12 V5.5 M5.2,5.5 L6.1,16.5 H13.9 L14.8,5.5 M8.4,8.5 V13.5 M11.6,8.5 V13.5" };
         public static readonly string[] Merge = { "M2.5,13 L10,17 L17.5,13", "M10,3 L17.5,7.5 L10,12 L2.5,7.5 Z" };
         public static readonly string[] Picker = { "M9.6,7.6 L12.4,10.4 L6.2,16.6 L3,17.2 L3.4,13.8 Z", "M8.2,6.2 L9.4,5 L11,6.6 L13.4,4.2 A1.9,1.9 0 0 1 16,6.8 L13.6,9.2 L15.2,10.8 L14,12 Z" };

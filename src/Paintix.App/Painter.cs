@@ -78,7 +78,7 @@ namespace Paintix
                 dc.DrawRectangle(b, null, canvas);
             }
             if (s.Background != null) DrawImage(dc, Bitmap(0, s.Background), new Rect(0, 0, s.Background.Width, s.Background.Height), scale);
-            foreach (var o in s.Objects) if (o.Id != hiddenId) DrawObject(dc, o, scale);
+            foreach (var o in s.Objects) if (o.Id != hiddenId && !o.Hidden) DrawObject(dc, o, scale);
             dc.Pop();
         }
 

@@ -17,7 +17,7 @@ sealed class FakeRenderer : IRenderer
         r = r.RoundOut(); int w = (int)r.W, h = (int)r.H; var px = new byte[w * h * 4];
         if (!s.Transparent) for (int i = 0; i < px.Length; i++) px[i] = 255;
         if (s.Background != null) Blend(s.Background, new Rc(0, 0, s.Background.Width, s.Background.Height), px, w, h, r.X, r.Y);
-        foreach (var o in s.Objects) Draw(o, px, w, h, r.X, r.Y);
+        foreach (var o in s.Objects) if (!o.Hidden) Draw(o, px, w, h, r.X, r.Y);
         return Raster.FromPixels(px, w, h);
     }
 

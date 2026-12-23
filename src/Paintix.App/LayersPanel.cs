@@ -17,11 +17,11 @@ namespace Paintix
     /// </summary>
     sealed class LayersPanel : Border
     {
-        const double OpenWidth = 252, ClosedWidth = 58, Thumb = 40, SmallThumb = 36;
+        const double OpenWidth = 268, ClosedWidth = 58, Thumb = 40, SmallThumb = 36;
 
         sealed class Row
         {
-            public DocObject Obj; public Border Root, Pic, Box; public Path Tick; public TextBlock Name, Info; public Image Image; public Button Trash;
+            public DocObject Obj; public Border Root, Pic, Box; public Path Tick; public TextBlock Name, Info; public Image Image; public Button Trash, Eye; public FrameworkElement Tools, Text;
         }
 
         readonly Painter painter;
@@ -38,6 +38,7 @@ namespace Paintix
         public event Action<int> Picked;          // 0 — фон: снять выбор
         public event Action<int[]> MergeAsked;
         public event Action<int> DeleteAsked;
+        public event Action<int, bool> HideAsked;
         /// <summary>Слой перетащили: id и новое место в списке объектов (0 — самый нижний).</summary>
         public event Action<int, int> MoveAsked;
 
@@ -139,7 +140,7 @@ namespace Paintix
             if (docChanged) { rows.Clear(); list.Children.Clear(); backgroundOf = null; }
 
             var live = new HashSet<int>(s.Objects.Select(o => o.Id));
-            Checked.RemoveWhere(id => !live.Contains(id));
+            Checked.RemoveWhere(id => !live.Contains(id) || s.Find(id).Hidden);
             foreach (var id in rows.Keys.Where(id => !live.Contains(id)).ToList()) rows.Remove(id);
 
             list.Children.Clear();
@@ -159,8 +160,8 @@ namespace Paintix
 
         void RefreshActions()
         {
-            int n = shown?.Objects.Count ?? 0, c = Checked.Count;
-            count.Text = n.ToString();
+            int n = shown?.Objects.Count(o => !o.Hidden) ?? 0, c = Checked.Count;
+            count.Text = (shown?.Objects.Count ?? 0).ToString();
             foreach (var r in rows.Values) { bool on = Checked.Contains(r.Obj.Id); r.Tick.Visibility = on ? Visibility.Visible : Visibility.Hidden; Box(r, on); }
             merge.IsEnabled = c >= 2;
             bool every = n > 0 && c == n;
@@ -175,8 +176,9 @@ namespace Paintix
         void ToggleAll()
         {
             if (shown == null) return;
-            var c = Checked; bool every = shown.Objects.Count > 0 && c.Count == shown.Objects.Count;
-            c.Clear(); if (!every) foreach (var o in shown.Objects) c.Add(o.Id);
+            var c = Checked; var visible = shown.Objects.Where(o => !o.Hidden).ToList();
+            bool every = visible.Count > 0 && c.Count == visible.Count;
+            c.Clear(); if (!every) foreach (var o in visible) c.Add(o.Id);
             RefreshActions();
         }
 
@@ -204,7 +206,8 @@ namespace Paintix
                 r.Box.ToolTip = "Отметить для склейки";
                 r.Box.MouseLeftButtonDown += (s, e) =>
                 {
-                    e.Handled = true; var c = Checked; int id = r.Obj.Id;
+                    e.Handled = true; if (r.Obj.Hidden) return;
+                    var c = Checked; int id = r.Obj.Id;
                     if (!c.Remove(id)) c.Add(id);
                     RefreshActions();
                 };
@@ -221,18 +224,19 @@ namespace Paintix
             line.Children.Add(r.Box); line.Children.Add(r.Pic);
             if (o != null)
             {
-                r.Trash = new Button { Content = Icons.Make(Icons.Trash, 16), ToolTip = "Удалить слой", Visibility = Visibility.Collapsed, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 0, 0) };
-                r.Trash.SetResourceReference(StyleProperty, "IconButton"); r.Trash.Width = 26; r.Trash.Height = 26;
-                r.Trash.SetResourceReference(Control.ForegroundProperty, "Muted");
-                r.Trash.MouseEnter += (s, e) => r.Trash.SetResourceReference(Control.ForegroundProperty, "Ink");
-                r.Trash.MouseLeave += (s, e) => r.Trash.SetResourceReference(Control.ForegroundProperty, "Muted");
+                r.Eye = SmallButton(Icons.Eye, "Скрыть слой");
+                r.Eye.Click += (s, e) => HideAsked?.Invoke(r.Obj.Id, !r.Obj.Hidden);
+                r.Trash = SmallButton(Icons.Trash, "Удалить слой");
                 r.Trash.Click += (s, e) => DeleteAsked?.Invoke(r.Obj.Id);
-                DockPanel.SetDock(r.Trash, Dock.Right); line.Children.Add(r.Trash);
+                // Глаз стоит на своём месте всегда: корзина появляется справа от него и не сдвигает его.
+                var tools = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 0, 0, 0) };
+                tools.Children.Add(r.Eye); tools.Children.Add(r.Trash); r.Tools = tools;
+                DockPanel.SetDock(tools, Dock.Right); line.Children.Add(tools);
             }
-            line.Children.Add(text);
+            line.Children.Add(text); r.Text = text;
             r.Root = new Border { Child = line, CornerRadius = new CornerRadius(5), BorderThickness = new Thickness(1), Margin = new Thickness(4, 1, 4, 1), Background = Brushes.Transparent, Cursor = Cursors.Hand };
-            r.Root.MouseEnter += (s, e) => { if (held != null) return; if (!IsSelected(r)) r.Root.SetResourceReference(Border.BackgroundProperty, "Hover"); ShowTrash(r, true); };
-            r.Root.MouseLeave += (s, e) => { if (held != null) return; Mark(r, IsSelected(r)); ShowTrash(r, false); };
+            r.Root.MouseEnter += (s, e) => { if (held != null) return; if (!IsSelected(r)) r.Root.SetResourceReference(Border.BackgroundProperty, "Hover"); ShowTools(r, true); };
+            r.Root.MouseLeave += (s, e) => { if (held != null) return; Mark(r, IsSelected(r)); ShowTools(r, false); };
             r.Root.MouseLeftButtonDown += (s, e) =>
             {
                 e.Handled = true; Picked?.Invoke(r.Obj?.Id ?? 0);
@@ -248,7 +252,17 @@ namespace Paintix
 
         void Fill(Row r, DocObject o)
         {
-            r.Obj = o; r.Name.Text = Layers.Name(o); r.Info.Text = Layers.Size(o);
+            r.Obj = o; r.Name.Text = Layers.Name(o); r.Info.Text = Layers.Size(o) + (o.Hidden ? " · скрыт" : "");
+            // Скрытый слой тусклый: его видно в списке, но понятно, что на холсте его нет.
+            r.Pic.Opacity = r.Text.Opacity = o.Hidden ? 0.4 : 1;
+            r.Box.Opacity = o.Hidden ? 0.3 : 1; r.Box.Cursor = o.Hidden ? null : Cursors.Hand;
+            r.Box.ToolTip = o.Hidden ? "Скрытый слой не склеивается" : "Отметить для склейки";
+            if (r.Eye != null)
+            {
+                r.Eye.Content = Icons.Make(o.Hidden ? Icons.EyeOff : Icons.Eye, 16);
+                r.Eye.ToolTip = o.Hidden ? "Показать слой" : "Скрыть слой";
+                ShowTools(r, r.Root.IsMouseOver);
+            }
             r.Image.Source = painter.LayerThumb(o, (int)Math.Ceiling(Thumb * Dpi));
             ToolTipService.SetToolTip(r.Root, r.Name.Text + "\n" + r.Info.Text);
         }
@@ -273,6 +287,7 @@ namespace Paintix
             r.Pic.Width = r.Pic.Height = t;
             ((FrameworkElement)r.Name.Parent).Visibility = full ? Visibility.Visible : Visibility.Collapsed;
             r.Box.Visibility = full && r.Obj != null ? Visibility.Visible : full ? Visibility.Hidden : Visibility.Collapsed;
+            if (r.Tools != null) r.Tools.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
             r.Root.Padding = full ? new Thickness(6, 4, 6, 4) : new Thickness(3);
             r.Root.HorizontalAlignment = full ? HorizontalAlignment.Stretch : HorizontalAlignment.Center;
         }
@@ -284,9 +299,23 @@ namespace Paintix
             held = null; EndDrag(); return true;
         }
 
-        void ShowTrash(Row r, bool on)
+        Button SmallButton(string[] icon, string tip)
         {
-            if (r.Trash != null) r.Trash.Visibility = on && open ? Visibility.Visible : Visibility.Collapsed;
+            var b = new Button { Content = Icons.Make(icon, 16), ToolTip = tip, Visibility = Visibility.Hidden, VerticalAlignment = VerticalAlignment.Center };
+            b.SetResourceReference(StyleProperty, "IconButton"); b.Width = 26; b.Height = 26;
+            b.SetResourceReference(Control.ForegroundProperty, "Muted");
+            b.MouseEnter += (s, e) => b.SetResourceReference(Control.ForegroundProperty, "Ink");
+            b.MouseLeave += (s, e) => b.SetResourceReference(Control.ForegroundProperty, "Muted");
+            return b;
+        }
+
+        /// <summary>Глаз и корзина видны при наведении. У скрытого слоя перечёркнутый глаз виден всегда.</summary>
+        void ShowTools(Row r, bool hover)
+        {
+            if (r.Tools == null) return;
+            bool hidden = r.Obj.Hidden;
+            r.Eye.Visibility = hover || hidden ? Visibility.Visible : Visibility.Hidden;
+            r.Trash.Visibility = hover ? Visibility.Visible : Visibility.Hidden;
         }
 
         // ---- перетаскивание ----
@@ -297,7 +326,7 @@ namespace Paintix
             if (!dragging)
             {
                 if (Math.Abs(p.Y - pressAt.Y) < 5) return;
-                dragging = true; held.Root.Opacity = 0.45; ShowTrash(held, false); list.Cursor = Cursors.SizeNS;
+                dragging = true; held.Root.Opacity = 0.45; ShowTools(held, false); list.Cursor = Cursors.SizeNS;
             }
             // место вставки: сколько строк выше середины под курсором
             var kids = list.Children.Cast<FrameworkElement>().ToList();
@@ -330,7 +359,7 @@ namespace Paintix
         void EndDrag()
         {
             dropLine.Visibility = Visibility.Collapsed; list.Cursor = null;
-            foreach (var r in rows.Values) { r.Root.Opacity = 1; if (!r.Root.IsMouseOver) { Mark(r, IsSelected(r)); ShowTrash(r, false); } }
+            foreach (var r in rows.Values) { r.Root.Opacity = 1; if (!r.Root.IsMouseOver) { Mark(r, IsSelected(r)); ShowTools(r, false); } }
             dragging = false;
             if (list.IsMouseCaptured) list.ReleaseMouseCapture();
         }

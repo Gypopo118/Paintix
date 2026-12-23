@@ -13,6 +13,8 @@ namespace Paintix.Core
         static int lastId;
         public int Id { get; init; } = ++lastId;
         public static int NewId() => ++lastId;
+        /// <summary>Слой скрыт глазом в панели «Слои»: его не видно на холсте и в файле, мышью он не хватается.</summary>
+        public bool Hidden { get; init; }
 
         /// <summary>Рамка объекта на холсте.</summary>
         public abstract Rc Bounds { get; }
@@ -252,6 +254,12 @@ namespace Paintix.Core
             if (Objects[index] == o) return this;
             rest.Insert(index, o);
             return this with { Objects = rest.ToArray() };
+        }
+
+        public DocState SetHidden(int id, bool hidden)
+        {
+            var o = Find(id);
+            return o == null || o.Hidden == hidden ? this : Replace(o with { Hidden = hidden });
         }
 
         public DocState ToFront(int id) { var o = Find(id); return o == null ? this : Remove(id).Add(o); }
