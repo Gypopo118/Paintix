@@ -101,7 +101,7 @@ namespace Paintix.Core
         /// <summary>После вставки и рисования объект сразу активен.</summary>
         void Activate(int id) { SelectedId = id; Marquee = null; if (tool != Tool.Cursor) { tool = Tool.Cursor; ToolChanged?.Invoke(); } }
 
-        public void Select(int id) { SelectedId = State.Find(id) == null ? 0 : id; Marquee = null; Raise(); }
+        public void Select(int id) { var o = State.Find(id); SelectedId = o == null || o.Hidden ? 0 : id; Marquee = null; Raise(); }
         public void ClearSelection() { SelectedId = 0; Marquee = null; Raise(); }
 
         // ---- настройки инструментов; действуют и на выбранный объект ----
@@ -184,9 +184,9 @@ namespace Paintix.Core
         public DocObject HitObject(Pt p, double reach = 0)
         {
             double tol = reach > 0 ? reach : 5 / ViewScale;
-            for (int i = State.Objects.Count - 1; i >= 0; i--) if (HitVisible(State.Objects[i], p, tol)) return State.Objects[i];
+            for (int i = State.Objects.Count - 1; i >= 0; i--) if (!State.Objects[i].Hidden && HitVisible(State.Objects[i], p, tol)) return State.Objects[i];
             for (int i = State.Objects.Count - 1; i >= 0; i--)
-                if (State.Objects[i] is ImageObject m && !m.Ink && m.Bounds.Contains(p)) return m;
+                if (State.Objects[i] is ImageObject m && !m.Hidden && !m.Ink && m.Bounds.Contains(p)) return m;
             return null;
         }
 
@@ -562,6 +562,7 @@ namespace Paintix.Core
             if (tool == Tool.Pencil)
             {
                 var s = strokeBase; var ink = s.Top as ImageObject;
+                if (ink != null && ink.Hidden) ink = null;      // в скрытый слой не рисуем: появится новый
                 var canvas = new Rc(0, 0, s.W, s.H);
                 // Слой, часть которого скрыта за холстом, не трогаем: иначе скрытое пропадёт.
                 if (ink != null && ink.Ink && canvas.Contains(ink.Bounds))
@@ -617,6 +618,7 @@ namespace Paintix.Core
                 for (int k = s.Objects.Count - 1; k >= 0; k--)
                 {
                     var o = s.Objects[k];
+                    if (o.Hidden) continue;
                     if (!HitInk(o, p, core, square)) continue;
                     if (o is TextObject t)
                     {
@@ -671,7 +673,7 @@ namespace Paintix.Core
         // ---- команды ----
         public void Undo() { Cancel(); doc.History.Undo(); AfterJump(); }
         public void Redo() { Cancel(); doc.History.Redo(); AfterJump(); }
-        void AfterJump() { if (State.Find(SelectedId) == null) SelectedId = 0; Marquee = null; Raise(); }
+        void AfterJump() { var o = State.Find(SelectedId); if (o == null || o.Hidden) SelectedId = 0; Marquee = null; Raise(); }
 
         /// <summary>Вставка картинки. Если она больше холста, холст растёт под неё; меньше — холст не меняется.</summary>
         public void PasteImage(Raster r)
@@ -723,7 +725,7 @@ namespace Paintix.Core
         {
             s = s.Map(o =>
             {
-                if (!o.Bounds.Intersects(r.Rect)) return o;
+                if (o.Hidden || !o.Bounds.Intersects(r.Rect)) return o;
                 if (!r.Ellipse && r.Rect.Contains(o.Bounds)) return null;
                 return EraseObject(o, r, false);
             });
@@ -764,7 +766,7 @@ namespace Paintix.Core
                     var sheet = s.Transparent ? Raster.Empty(s.W, s.H) : Raster.Solid(s.W, s.H, 0xFFFFFFFF);
                     if (s.Background != null) sheet = s.Transparent ? s.Background.Crop(0, 0, s.W, s.H) : renderer.Flatten(s with { Objects = new DocObject[0] }, s.Canvas);
                     s = s with { Transparent = true, Background = sheet.Erase(m, s.Canvas, true) };
-                    s = s.Map(o => o.Bounds.Intersects(m.Rect) ? EraseObject(o, m, true) : null);
+                    s = s.Map(o => o.Hidden ? o : o.Bounds.Intersects(m.Rect) ? EraseObject(o, m, true) : null);
                 }
                 Push(s.CropTo(m.Rect));
             }
@@ -840,7 +842,17 @@ namespace Paintix.Core
         }
 
         /// <summary>Склеить можно два слоя и больше.</summary>
-        public bool CanMerge(ICollection<int> ids) => ids != null && Committed.Objects.Count(o => ids.Contains(o.Id)) >= 2;
+        public bool CanMerge(ICollection<int> ids) => ids != null && Committed.Objects.Count(o => !o.Hidden && ids.Contains(o.Id)) >= 2;
+
+        /// <summary>Глаз в панели «Слои». Скрытый слой не выбран. Отменяется Ctrl+Z.</summary>
+        public void SetHidden(int id, bool hidden)
+        {
+            Cancel();
+            var s = Committed.SetHidden(id, hidden);
+            if (ReferenceEquals(s, Committed)) return;
+            if (hidden && SelectedId == id) SelectedId = 0;
+            Push(s);
+        }
 
         /// <summary>
         /// Склеивает отмеченные слои в одну картинку так, как они видны на холсте: верхний поверх нижнего.
@@ -850,8 +862,9 @@ namespace Paintix.Core
         {
             Cancel();
             var set = new HashSet<int>(ids ?? new int[0]); var s = Committed;
-            var parts = s.Objects.Where(o => set.Contains(o.Id)).ToList();
+            var parts = s.Objects.Where(o => set.Contains(o.Id) && !o.Hidden).ToList();
             if (parts.Count < 2) return;
+            set = new HashSet<int>(parts.Select(o => o.Id));      // скрытые слои остаются как были
             var drawn = parts.Where(o => !o.Bounds.IsEmpty).ToList();
             ImageObject merged = null;
             if (drawn.Count > 0)

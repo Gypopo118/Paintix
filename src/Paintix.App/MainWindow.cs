@@ -71,6 +71,7 @@ namespace Paintix
             tabs.Picked += d => { ShowDoc(d); work.FocusView(); }; tabs.CloseAsked += CloseDoc;
             tabs.Moved += (d, i) => { docs.Remove(d); docs.Insert(i, d); };
             layers.Picked += PickLayer; layers.MergeAsked += MergeLayers; layers.DeleteAsked += DeleteLayer;
+            layers.HideAsked += (id, h) => { work.CommitText(); ed.SetHidden(id, h); Refresh(); work.FocusView(); };
             layers.MoveAsked += (id, i) => { work.CommitText(); ed.MoveLayer(id, i); Refresh(); work.FocusView(); };
             layers.OpenChanged += v => { Settings.Set("layers", v); Settings.Save(); work.FocusView(); };
             inboxTimer.Tick += (s, e) => TakeInbox();

@@ -125,3 +125,58 @@ public class LayerOrderTests
         Assert.Equal(new[] { a.Id, b.Id }, Ids);
     }
 }
+
+public class HiddenLayerTests
+{
+    const uint Red = 0xFFFF0000, Blue = 0xFF0000FF, White = 0xFFFFFFFF;
+    readonly FakeRenderer fake = new FakeRenderer();
+    readonly Editor ed;
+    public HiddenLayerTests() { ed = new Editor(fake); ed.Reset(new DocState { W = 400, H = 300 }); }
+    DocObject Put(uint c, double x = 0) { ed.PasteObject(new ImageObject { Pixels = Raster.Solid(50, 50, c), Place = new Rc(x, 0, 50, 50) }); return ed.Selected; }
+    uint At(int x, int y) => fake.Flatten(ed.State, new Rc(x, y, 1, 1)).Pixel(0, 0);
+
+    [Fact] public void HiddenLayerIsNotDrawnNorHitAndUndoShowsIt()
+    {
+        var a = Put(Red); var b = Put(Blue);
+        ed.SetHidden(b.Id, true);
+        Assert.Null(ed.Selected);
+        Assert.Equal(Red, At(10, 10));
+        Assert.Equal(a.Id, ed.HitObject(new Pt(10, 10)).Id);
+        ed.Select(b.Id); Assert.Null(ed.Selected);
+        ed.Undo();
+        Assert.False(ed.State.Find(b.Id).Hidden);
+        Assert.Equal(Blue, At(10, 10));
+    }
+
+    [Fact] public void HiddenLayerStaysOutOfMerge()
+    {
+        var a = Put(Red); var b = Put(Blue, 100); var c = Put(White, 200);
+        ed.SetHidden(b.Id, true);
+        Assert.False(ed.CanMerge(new[] { a.Id, b.Id }));
+        ed.Merge(new[] { a.Id, b.Id, c.Id });
+        Assert.Equal(2, ed.State.Objects.Count);
+        Assert.Contains(ed.State.Objects, o => o.Id == b.Id && o.Hidden);
+    }
+
+    [Fact] public void HiddenLayerCanBeMovedAndRemoved()
+    {
+        var a = Put(Red); var b = Put(Blue);
+        ed.SetHidden(b.Id, true);
+        ed.MoveLayer(b.Id, 0);
+        Assert.Equal(b.Id, ed.State.Objects[0].Id);
+        ed.RemoveLayer(b.Id);
+        Assert.Single(ed.State.Objects);
+    }
+
+    [Fact] public void EraserAndDeleteSkipHiddenLayer()
+    {
+        var a = Put(Red); var b = Put(Blue);
+        ed.SetHidden(b.Id, true);
+        ed.Tool = Tool.SelectRect;
+        ed.MouseDown(new Pt(0, 0), false); ed.MouseMove(new Pt(30, 30), false); ed.MouseUp(new Pt(30, 30), false);
+        ed.Delete();
+        var hb = (ImageObject)ed.State.Find(b.Id);
+        Assert.Same(((ImageObject)b).Pixels, hb.Pixels);
+        Assert.NotSame(((ImageObject)a).Pixels, ((ImageObject)ed.State.Find(a.Id)).Pixels);
+    }
+}

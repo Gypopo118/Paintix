@@ -297,7 +297,7 @@ namespace Paintix
         protected override void OnRender(DrawingContext dc)
         {
             var s = w.Ed.State; double k = w.Scale; var at = w.Origin;
-            var hidden = s.Objects.Where(o => o.Id != w.HiddenId && s.Overflows(o)).ToList(); if (hidden.Count == 0) return;
+            var hidden = s.Objects.Where(o => o.Id != w.HiddenId && !o.Hidden && s.Overflows(o)).ToList(); if (hidden.Count == 0) return;
             var pen = new Pen(Ink, 1 / w.Dpi);
             dc.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude, new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)), new RectangleGeometry(new Rect(at.X, at.Y, s.W * k, s.H * k))));
             foreach (var o in hidden)
