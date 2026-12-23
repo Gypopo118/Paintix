@@ -88,3 +88,40 @@ public class LayerTests
         Assert.Equal("«Очень длинная подпись…»", Layers.Name(new TextObject { Text = "Очень длинная подпись к картинке" }));
     }
 }
+
+public class LayerOrderTests
+{
+    readonly FakeRenderer fake = new FakeRenderer();
+    readonly Editor ed;
+    public LayerOrderTests() { ed = new Editor(fake); ed.Reset(new DocState { W = 400, H = 300 }); }
+    DocObject Put(uint c) { ed.PasteObject(new ImageObject { Pixels = Raster.Solid(20, 20, c), Place = new Rc(0, 0, 20, 20) }); return ed.Selected; }
+    int[] Ids => ed.State.Objects.Select(o => o.Id).ToArray();
+
+    [Fact] public void MoveLayerUpAndDownAndUndo()
+    {
+        var a = Put(0xFFFF0000); var b = Put(0xFF00FF00); var c = Put(0xFF0000FF);
+        ed.MoveLayer(a.Id, 2);
+        Assert.Equal(new[] { b.Id, c.Id, a.Id }, Ids);
+        Assert.Equal(0xFFFF0000, fake.Flatten(ed.State, new Rc(5, 5, 1, 1)).Pixel(0, 0));
+        ed.MoveLayer(a.Id, 0);
+        Assert.Equal(new[] { a.Id, b.Id, c.Id }, Ids);
+        ed.Undo();
+        Assert.Equal(new[] { b.Id, c.Id, a.Id }, Ids);
+    }
+
+    [Fact] public void MoveToSamePlaceAddsNoUndoStep()
+    {
+        var a = Put(0xFFFF0000); var b = Put(0xFF00FF00);
+        var s = ed.State; ed.MoveLayer(b.Id, 1);
+        Assert.Same(s, ed.State);
+    }
+
+    [Fact] public void RemoveLayerClearsSelectionAndUndoes()
+    {
+        var a = Put(0xFFFF0000); var b = Put(0xFF00FF00);
+        ed.RemoveLayer(b.Id);
+        Assert.Equal(new[] { a.Id }, Ids); Assert.Null(ed.Selected);
+        ed.Undo();
+        Assert.Equal(new[] { a.Id, b.Id }, Ids);
+    }
+}

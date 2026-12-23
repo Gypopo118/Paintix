@@ -243,6 +243,17 @@ namespace Paintix.Core
         public DocState Replace(DocObject n) => this with { Objects = Objects.Select(o => o.Id == n.Id ? n : o).ToArray() };
         public DocState Map(Func<DocObject, DocObject> f) => this with { Objects = Objects.Select(f).Where(o => o != null).ToArray() };
 
+        /// <summary>Ставит объект на место index в списке (0 — самый нижний).</summary>
+        public DocState MoveLayer(int id, int index)
+        {
+            var o = Find(id); if (o == null) return this;
+            var rest = Objects.Where(x => x.Id != id).ToList();
+            index = Math.Max(0, Math.Min(rest.Count, index));
+            if (Objects[index] == o) return this;
+            rest.Insert(index, o);
+            return this with { Objects = rest.ToArray() };
+        }
+
         public DocState ToFront(int id) { var o = Find(id); return o == null ? this : Remove(id).Add(o); }
         public DocState ToBack(int id)
         {

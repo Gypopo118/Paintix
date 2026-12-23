@@ -822,6 +822,23 @@ namespace Paintix.Core
         }
 
         // ---- слои ----
+        /// <summary>Удаляет слой из панели «Слои». Отменяется Ctrl+Z.</summary>
+        public void RemoveLayer(int id)
+        {
+            Cancel();
+            if (Committed.Find(id) == null) return;
+            if (SelectedId == id) SelectedId = 0;
+            Push(Committed.Remove(id));
+        }
+
+        /// <summary>Перетаскивание в панели: слой встаёт на место index (0 — самый нижний).</summary>
+        public void MoveLayer(int id, int index)
+        {
+            Cancel();
+            var s = Committed.MoveLayer(id, index);
+            if (!ReferenceEquals(s, Committed)) Push(s);
+        }
+
         /// <summary>Склеить можно два слоя и больше.</summary>
         public bool CanMerge(ICollection<int> ids) => ids != null && Committed.Objects.Count(o => ids.Contains(o.Id)) >= 2;
 

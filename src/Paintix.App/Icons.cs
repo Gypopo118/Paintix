@@ -6,13 +6,15 @@ using System.Windows.Shapes;
 
 namespace Paintix
 {
-    /// <summary>Значки в поле 20 x 20. Первая строка — обводка, вторая — заливка, третья — пунктир.</summary>
+    /// <summary>Значки в поле 20 x 20. Первая строка — обводка, вторая — заливка, третья — пунктир, четвёртая — готовые штрихи с прямыми углами.</summary>
     static class Icons
     {
         public static readonly string[] Cursor = { "M5,2.5 L5,15.5 L8.4,12.4 L10.7,17.3 L12.8,16.3 L10.6,11.6 L15.2,11.3 Z" };
-        public static readonly string[] SelectRect = { null, null, "M3,4 H17 V16 H3 Z" };
+        // Автоматический пунктир не попадает штрихами в углы, поэтому рамка нарисована явно: четыре уголка и по штриху посередине сторон.
+        const string DashedSquare = "M3,6 V3 H6 M8,3 H12 M14,3 H17 V6 M17,8 V12 M17,14 V17 H14 M12,17 H8 M6,17 H3 V14 M3,12 V8";
+        public static readonly string[] SelectRect = { null, null, null, DashedSquare };
         public static readonly string[] SelectEllipse = { null, null, "M2.5,10 A7.5,6.5 0 1 1 17.5,10 A7.5,6.5 0 1 1 2.5,10 Z" };
-        public static readonly string[] SelectAll = { null, "M6.5,7.5 H13.5 V12.5 H6.5 Z", "M3,4 H17 V16 H3 Z" };
+        public static readonly string[] SelectAll = { null, "M7,7 H13 V13 H7 Z", null, DashedSquare };
         public static readonly string[] Crop = { "M6,2 V14 H18 M2,6 H14 V18" };
         public static readonly string[] Resize = { "M3,3 H17 V17 H3 Z M3,10.5 H9.5 V17 M11.5,8.5 L14.5,5.5 M11,5.5 H14.5 V9" };
         public static readonly string[] RotateLeft = { "M4.2,7.5 A6.6,6.6 0 1 1 3.6,12 M4,3 V7.6 H8.6" };
@@ -30,6 +32,7 @@ namespace Paintix
         public static readonly string[] Collapse = { "M5,4 L11,10 L5,16 M11,4 L17,10 L11,16" };
         public static readonly string[] Expand = { "M15,4 L9,10 L15,16 M9,4 L3,10 L9,16" };
         public static readonly string[] Layers = { "M10,3 L17.5,7 L10,11 L2.5,7 Z M2.5,10.5 L10,14.5 L17.5,10.5 M2.5,14 L10,18 L17.5,14" };
+        public static readonly string[] Trash = { "M3.5,5.5 H16.5 M8,5.5 V3.5 H12 V5.5 M5.2,5.5 L6.1,16.5 H13.9 L14.8,5.5 M8.4,8.5 V13.5 M11.6,8.5 V13.5" };
         public static readonly string[] Merge = { "M2.5,13 L10,17 L17.5,13", "M10,3 L17.5,7.5 L10,12 L2.5,7.5 Z" };
         public static readonly string[] Picker = { "M9.6,7.6 L12.4,10.4 L6.2,16.6 L3,17.2 L3.4,13.8 Z", "M8.2,6.2 L9.4,5 L11,6.6 L13.4,4.2 A1.9,1.9 0 0 1 16,6.8 L13.6,9.2 L15.2,10.8 L14,12 Z" };
         public static readonly string[] Line = { "M3.5,16.5 L16.5,3.5" };
@@ -56,6 +59,7 @@ namespace Paintix
                 p.SetBinding(i == 1 ? Shape.FillProperty : Shape.StrokeProperty, ink);
                 p.StrokeThickness = 1.5;
                 if (i == 2) { p.StrokeDashArray = new DoubleCollection { 2, 1.6 }; p.StrokeStartLineCap = p.StrokeEndLineCap = PenLineCap.Flat; }
+                if (i == 3) { p.StrokeLineJoin = PenLineJoin.Miter; p.StrokeStartLineCap = p.StrokeEndLineCap = PenLineCap.Flat; }
                 c.Children.Add(p);
             }
             return new Viewbox { Width = size, Height = size, Child = c };
